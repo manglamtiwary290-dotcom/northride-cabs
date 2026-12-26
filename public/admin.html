@@ -15,7 +15,7 @@
   <header class="admin-header">
     <div>
       <h1>NorthRide Cabs <span style="color:#EAB308">/ Admin Operations</span></h1>
-      <p>Booking Desk &bull; Chandigarh Service Hub &bull; 24x7 Cab Management</p>
+      <p>Booking Desk &bull; Chandigarh Service Hub &bull; Notifications &amp; Fleet</p>
     </div>
     <a href="/" style="font-size:12px;font-weight:600">&larr; View Live Website</a>
   </header>
@@ -24,11 +24,11 @@
     <!-- LOGIN PANEL -->
     <section class="admin-login" id="loginPanel">
       <h2>Welcome Back</h2>
-      <p>Sign in to manage ride bookings, customer IDs, ratings/reviews, fleet and routes.</p>
+      <p>Sign in to manage ride bookings, instant notifications, customer IDs, reviews, fleet and routes.</p>
       <form id="loginForm" class="admin-form" style="grid-template-columns:1fr">
         <div class="field">
           <label for="username">ADMIN USERNAME</label>
-          <input id="username" autocomplete="username" value="owner" required>
+          <input id="username" autocomplete="username" required>
         </div>
         <div class="field">
           <label for="password">PASSWORD</label>
@@ -44,8 +44,8 @@
       <div class="admin-panel">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap">
           <div>
-            <h2>Operations Dashboard</h2>
-            <p>New bookings refresh automatically. Keep this tab open for in-browser notifications.</p>
+            <h2>Operations Dashboard <span id="newBookingBadge" class="new-badge" hidden>NEW</span></h2>
+            <p>New bookings refresh automatically every 15 seconds. Keep this tab open for in-browser alerts.</p>
           </div>
           <button id="logoutBtn" class="small-btn secondary">Sign out</button>
         </div>
@@ -58,9 +58,10 @@
       <!-- TABS -->
       <div class="admin-tabs">
         <button class="active" data-tab="bookings">Bookings</button>
+        <button data-tab="notifications">Notifications</button>
         <button data-tab="users">Customer IDs</button>
-        <button data-tab="reviews">Reviews & Ratings</button>
-        <button data-tab="cars">Fleet & Ads</button>
+        <button data-tab="reviews">Reviews &amp; Ratings</button>
+        <button data-tab="cars">Fleet &amp; Ads</button>
         <button data-tab="payments">Payments</button>
         <button data-tab="fares">Route Fares</button>
         <button data-tab="settings">Settings</button>
@@ -68,24 +69,38 @@
 
       <!-- TAB: BOOKINGS -->
       <section class="admin-panel admin-section active" id="tab-bookings">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
           <div>
             <h2>Ride Requests</h2>
-            <p>Search, filter, confirm or manage ride bookings. Confirming a ride sends SMS if configured.</p>
+            <p>Review, accept/reject, call or message customers on WhatsApp, and track notification delivery.</p>
           </div>
-          <button class="small-btn secondary" id="refreshBookingsBtn" type="button">&#x21bb; Refresh</button>
-          <button class="small-btn danger" id="cleanDuplicatesBtn" type="button" style="margin-left:8px" title="Remove duplicate/spam requests submitted within seconds">&#128465; Clean Duplicates</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="small-btn secondary" id="refreshBookingsBtn" type="button">&#x21bb; Refresh</button>
+            <button class="small-btn danger" id="cleanDuplicatesBtn" type="button" title="Remove duplicate/spam requests submitted within seconds">&#128465; Clean Duplicates</button>
+          </div>
+        </div>
+
+        <!-- KPI SUMMARY COUNTERS -->
+        <div class="admin-kpi-grid" id="bookingKpis">
+          <div class="kpi-card"><span>Total</span><strong id="kpiTotal">0</strong></div>
+          <div class="kpi-card kpi-pending"><span>Pending</span><strong id="kpiPending">0</strong></div>
+          <div class="kpi-card kpi-confirmed"><span>Confirmed</span><strong id="kpiConfirmed">0</strong></div>
+          <div class="kpi-card kpi-cancelled"><span>Cancelled / Rejected</span><strong id="kpiCancelled">0</strong></div>
+          <div class="kpi-card kpi-completed"><span>Completed</span><strong id="kpiCompleted">0</strong></div>
         </div>
 
         <!-- SEARCH AND FILTER BAR -->
         <div class="admin-filter-bar">
-          <input type="search" id="bookingSearch" class="admin-search-input" placeholder="&#128269; Search by Customer ID (NR-...), Reference (NRC-...), Name, Mobile...">
-          <select id="bookingStatusFilter" aria-label="Filter by Status" style="padding:10px 14px;border:1px solid #E7E2D9;border-radius:8px;font-size:13px">
+          <input type="search" id="bookingSearch" class="admin-search-input" placeholder="&#128269; Search Reference (NRC-...), Customer ID (NR-...), Name, Mobile...">
+          <input type="date" id="bookingDateFilter" aria-label="Filter by Journey Date" style="padding:9px 12px;border:1px solid #E2E8F0;border-radius:8px;font-size:13px">
+          <select id="bookingStatusFilter" aria-label="Filter by Status" style="padding:10px 14px;border:1px solid #E2E8F0;border-radius:8px;font-size:13px">
             <option value="">All Statuses</option>
             <option value="Pending">Pending</option>
             <option value="Confirmed">Confirmed</option>
+            <option value="Rejected">Rejected</option>
             <option value="Cancelled">Cancelled</option>
             <option value="Completed">Completed</option>
+            <option value="No-show">No-show</option>
           </select>
           <span id="bookingCountBadge" class="count-badge">Loading...</span>
         </div>
@@ -93,17 +108,59 @@
         <div id="bookingTable" class="admin-table-wrap">Loading…</div>
       </section>
 
+      <!-- TAB: NOTIFICATIONS HISTORY & OUTBOX -->
+      <section class="admin-panel admin-section" id="tab-notifications" hidden>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+          <div>
+            <h2>Notification Outbox &amp; Delivery History</h2>
+            <p>Track independent Email (Resend) &amp; WhatsApp (Meta Cloud API) delivery status, retries, and errors.</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="small-btn" id="processQueueBtn" type="button">&#9654; Process Queue Now</button>
+            <button class="small-btn secondary" id="refreshNotificationsBtn" type="button">&#x21bb; Refresh</button>
+          </div>
+        </div>
+
+        <div class="admin-kpi-grid" id="notifKpis">
+          <div class="kpi-card"><span>Total Jobs</span><strong id="nKpiTotal">0</strong></div>
+          <div class="kpi-card kpi-confirmed"><span>Delivered / Read</span><strong id="nKpiDelivered">0</strong></div>
+          <div class="kpi-card"><span>Accepted / Sent</span><strong id="nKpiAccepted">0</strong></div>
+          <div class="kpi-card kpi-pending"><span>Pending / Retry</span><strong id="nKpiPending">0</strong></div>
+          <div class="kpi-card kpi-cancelled"><span>Failed</span><strong id="nKpiFailed">0</strong></div>
+        </div>
+
+        <div class="admin-filter-bar">
+          <input type="search" id="notifSearch" class="admin-search-input" placeholder="&#128269; Search booking ref, event type, customer...">
+          <select id="notifChannelFilter" aria-label="Filter by channel" style="padding:10px 12px;border:1px solid #E2E8F0;border-radius:8px;font-size:13px">
+            <option value="">All Channels</option>
+            <option value="email">Email</option>
+            <option value="whatsapp">WhatsApp</option>
+            <option value="sms">SMS</option>
+          </select>
+          <select id="notifStatusFilter" aria-label="Filter by status" style="padding:10px 12px;border:1px solid #E2E8F0;border-radius:8px;font-size:13px">
+            <option value="">All Statuses</option>
+            <option value="Delivered">Delivered</option>
+            <option value="Accepted By Provider">Accepted By Provider</option>
+            <option value="Sent">Sent</option>
+            <option value="Pending">Pending</option>
+            <option value="Retry Scheduled">Retry Scheduled</option>
+            <option value="Failed">Failed</option>
+          </select>
+        </div>
+
+        <div id="notifTable" class="admin-table-wrap">Loading…</div>
+      </section>
+
       <!-- TAB: CUSTOMER IDS -->
       <section class="admin-panel admin-section" id="tab-users" hidden>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
           <div>
-            <h2>Customer Profiles & Customer IDs</h2>
+            <h2>Customer Profiles &amp; Customer IDs</h2>
             <p>Each customer receives a permanent Customer ID (NR-...) linked to their mobile number for repeat bookings.</p>
           </div>
           <button class="small-btn secondary" id="refreshUsersBtn" type="button">&#x21bb; Refresh</button>
         </div>
 
-        <!-- SEARCH BAR -->
         <div class="admin-filter-bar">
           <input type="search" id="userSearch" class="admin-search-input" placeholder="&#128269; Search Customer ID, Customer Name, or Mobile...">
           <span id="userCountBadge" class="count-badge">Loading...</span>
@@ -116,7 +173,7 @@
       <section class="admin-panel admin-section" id="tab-reviews" hidden>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
           <div>
-            <h2>Customer Reviews & Ratings</h2>
+            <h2>Customer Reviews &amp; Ratings</h2>
             <p>Manage customer ratings displayed on the website. You can approve, hide or delete reviews.</p>
           </div>
           <div style="display:flex;gap:10px;align-items:center">
@@ -130,8 +187,8 @@
 
       <!-- TAB: FLEET & CAR PROMOTIONS -->
       <section class="admin-panel admin-section" id="tab-cars" hidden>
-        <h2>Fleet & Car Promotions</h2>
-        <p>Add vehicles and promotional images. Upload directly from computer or enter public image URL.</p>
+        <h2>Fleet &amp; Car Promotions</h2>
+        <p>Add or update vehicles without editing code. Upload images or enter an HTTPS image URL.</p>
         <form id="carForm" class="admin-form">
           <input type="hidden" name="id">
           <div class="field">
@@ -147,7 +204,27 @@
               <option>Premium</option>
             </select>
           </div>
-          <div class="field wide">
+          <div class="field">
+            <label>SEATING CAPACITY</label>
+            <input name="seating_capacity" type="number" min="1" max="20" value="4">
+          </div>
+          <div class="field">
+            <label>LUGGAGE CAPACITY</label>
+            <input name="luggage_capacity" maxlength="60" value="2 Large Bags" placeholder="e.g. 3 Large Bags">
+          </div>
+          <div class="field">
+            <label>AIR-CONDITIONING</label>
+            <input name="ac_details" maxlength="60" value="Full AC" placeholder="e.g. Dual AC / Rear Vents">
+          </div>
+          <div class="field">
+            <label>STARTING FARE (&#8377; OPTIONAL)</label>
+            <input name="starting_fare" type="number" min="0" max="100000" placeholder="Leave blank if on request">
+          </div>
+          <div class="field">
+            <label>DISPLAY ORDER</label>
+            <input name="display_order" type="number" min="0" max="999" value="0">
+          </div>
+          <div class="field">
             <label>UPLOAD IMAGE FROM COMPUTER</label>
             <input name="image_file" type="file" accept="image/*">
           </div>
@@ -157,7 +234,7 @@
           </div>
           <div class="field wide">
             <label>DESCRIPTION / PROMOTION</label>
-            <input name="description" maxlength="240" placeholder="e.g. 4+1 Seater AC Cab for Outstation & Local">
+            <input name="description" maxlength="240" placeholder="e.g. 4+1 Seater AC Cab for Outstation &amp; Local">
           </div>
           <label class="alert-toggle">
             <input type="checkbox" name="active" checked> Show on website
@@ -198,7 +275,7 @@
       <!-- TAB: ROUTE FARES -->
       <section class="admin-panel admin-section" id="tab-fares" hidden>
         <h2>Route Fares</h2>
-        <p>Edit starting fares for Chandigarh routes. Changes reflect immediately on the customer homepage.</p>
+        <p>Edit starting fares for Chandigarh routes. Changes reflect immediately in the booking form, emails, WhatsApp alerts, and homepage.</p>
         <form id="fareForm" class="admin-form">
           <div class="field"><label>Chandigarh to Delhi (&#8377;)</label><input name="chandigarh_delhi" type="number" min="100" max="100000" value="3199" required></div>
           <div class="field"><label>Chandigarh to Noida (&#8377;)</label><input name="chandigarh_noida" type="number" min="100" max="100000" value="3799" required></div>
@@ -213,18 +290,56 @@
         <p id="fareMsg" class="admin-notice" hidden></p>
       </section>
 
-      <!-- TAB: SETTINGS -->
+      <!-- TAB: SETTINGS (INTEGRATED NOTIFICATION SETTINGS & TESTS) -->
       <section class="admin-panel admin-section" id="tab-settings" hidden>
+        <h2>Instant Notification Settings &amp; Provider Status</h2>
+        <p>Credentials (API keys &amp; access tokens) are stored securely in server environment variables and are never shown here.</p>
+
+        <div class="provider-status-grid" id="providerStatusGrid">
+          <div class="provider-card">Loading provider status…</div>
+        </div>
+
+        <form id="notifSettingsForm" class="admin-form" style="margin-top:18px">
+          <div class="field">
+            <label for="nsAdminEmail">BUSINESS NOTIFICATION EMAIL</label>
+            <input id="nsAdminEmail" name="adminEmail" type="email" placeholder="owner@example.com">
+          </div>
+          <div class="field">
+            <label for="nsAdminWhatsApp">ADMIN WHATSAPP NUMBER (E.164)</label>
+            <input id="nsAdminWhatsApp" name="adminWhatsApp" type="tel" placeholder="+916280556037">
+          </div>
+          <label class="alert-toggle"><input type="checkbox" name="ownerEmailEnabled" checked> Enable Owner New-Booking Email</label>
+          <label class="alert-toggle"><input type="checkbox" name="ownerWhatsAppEnabled" checked> Enable Owner New-Booking WhatsApp</label>
+          <label class="alert-toggle"><input type="checkbox" name="customerEmailEnabled" checked> Enable Customer Confirmation Email</label>
+          <label class="alert-toggle"><input type="checkbox" name="customerWhatsAppEnabled" checked> Enable Customer Confirmation WhatsApp (opt-in only)</label>
+          <div class="wide admin-actions">
+            <button class="small-btn" type="submit">Save Notification Settings</button>
+          </div>
+        </form>
+
+        <div class="test-controls-box">
+          <h3>Test Notifications (Real Provider Checks)</h3>
+          <p>These controls send real requests to Resend / Meta Cloud API and report exact provider acceptance or errors.</p>
+          <div class="admin-actions">
+            <button class="small-btn secondary" id="testConnectionBtn" type="button">Test Provider Connection</button>
+            <button class="small-btn" id="sendTestEmailBtn" type="button">Send Test Email</button>
+            <button class="small-btn" id="sendTestWhatsAppBtn" type="button">Send Test WhatsApp</button>
+          </div>
+          <div id="testNotifResult" class="admin-notice" hidden style="margin-top:12px"></div>
+        </div>
+
+        <hr style="border:0;border-top:1px solid #E2E8F0;margin:28px 0">
+
         <h2>Website Announcement</h2>
         <form id="settingsForm" class="admin-form">
           <div class="field wide">
             <label>FRONT-PAGE MESSAGE</label>
-            <input name="announcement" maxlength="300" placeholder="Airport transfers, Chandigarh local rides & All India tours">
+            <input name="announcement" maxlength="300" placeholder="Airport transfers, Chandigarh local rides &amp; All India tours">
           </div>
           <div class="wide"><button class="small-btn" type="submit">Save Message</button></div>
         </form>
 
-        <hr style="border:0;border-top:1px solid #E2E5F2;margin:25px 0">
+        <hr style="border:0;border-top:1px solid #E2E8F0;margin:28px 0">
 
         <h2>Change Admin Password</h2>
         <form id="passwordForm" class="admin-form">
@@ -238,10 +353,23 @@
           </div>
           <div class="wide"><button class="small-btn" type="submit">Update Password</button></div>
         </form>
-        <p style="margin-top:15px;color:#5E647D;font-size:13px"><b>SMS Configuration:</b> Twilio SMS notifications are enabled when credentials are set in .env.</p>
       </section>
     </section>
   </main>
+
+  <!-- BOOKING DETAILS MODAL -->
+  <div id="bookingModal" class="admin-modal" hidden>
+    <div class="admin-modal-card">
+      <div class="admin-modal-head">
+        <div>
+          <span class="section-kicker">BOOKING DETAILS</span>
+          <h3 id="modalBookingRef">NRC-...</h3>
+        </div>
+        <button type="button" id="closeBookingModal" class="small-btn secondary">&times; Close</button>
+      </div>
+      <div id="bookingModalBody">Loading…</div>
+    </div>
+  </div>
 
   <script src="/admin.js" defer></script>
 </body>

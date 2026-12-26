@@ -26,9 +26,11 @@ package-lock.json.before-*
 
 *.bak
 *.backup
+*.backup-*
 *-backup*
 *-code.txt
 *-section.txt
 admin-readable.txt
 *.before-*
 *.after-*
+backups/

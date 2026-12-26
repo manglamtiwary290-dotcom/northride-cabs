@@ -524,6 +524,17 @@
         </div>
 
         <div class="field">
+          <label for="passengerCount">PASSENGERS</label>
+          <select id="passengerCount" name="passengerCount" required>
+            <option value="1">1 Passenger</option>
+            <option value="2">2 Passengers</option>
+            <option value="3">3 Passengers</option>
+            <option value="4" selected>4 Passengers</option>
+          </select>
+          <small id="passengerHint" class="field-hint">Max 4 for Sedan</small>
+        </div>
+
+        <div class="field">
           <label for="name">YOUR FULL NAME</label>
           <input id="name" name="name" autocomplete="name" placeholder="Enter your name" required maxlength="100">
         </div>
@@ -531,6 +542,13 @@
         <div class="field">
           <label for="phone">MOBILE NUMBER</label>
           <input id="phone" name="phone" type="tel" autocomplete="tel" placeholder="+91 98765 43210" required maxlength="25">
+          <small class="field-hint">10-digit Indian mobile number</small>
+        </div>
+
+        <div class="field">
+          <label for="email">EMAIL ADDRESS <span>(OPTIONAL)</span></label>
+          <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" maxlength="160">
+          <small class="field-hint">Receive confirmation updates by email</small>
         </div>
 
         <div class="field">
@@ -543,11 +561,30 @@
 
         <div class="field notes-field">
           <label for="notes">EXTRA DETAILS <span>(OPTIONAL)</span></label>
-          <textarea id="notes" name="notes" rows="2" placeholder="Passengers, luggage, return date or anything we should know" maxlength="1200"></textarea>
+          <textarea id="notes" name="notes" rows="2" placeholder="Luggage details, flight number, return date or pickup landmarks" maxlength="1200"></textarea>
+        </div>
+
+        <div class="field notes-field">
+          <label class="consent-check" for="whatsappOptIn">
+            <input id="whatsappOptIn" name="whatsappOptIn" type="checkbox">
+            <span>Send me booking updates &amp; confirmation on WhatsApp (optional).</span>
+          </label>
+        </div>
+
+        <!-- LIVE INDICATIVE FARE ESTIMATE (Single Source of Truth) -->
+        <div class="field notes-field fare-estimate-box" id="fareEstimateBox" aria-live="polite">
+          <div class="fare-estimate-head">
+            <div>
+              <span class="fare-est-kicker">INDICATIVE FARE ESTIMATE</span>
+              <strong id="fareEstimateValue">Enter drop location for estimate</strong>
+            </div>
+            <a href="/fare-policy" target="_blank" rel="noopener" class="fare-policy-link">Fare Policy &rarr;</a>
+          </div>
+          <p id="fareEstimateMeta" class="fare-est-meta">Final fare is confirmed by NorthRide Cabs before dispatch. Toll, parking, state taxes &amp; night charges (if applicable) are extra at actuals.</p>
         </div>
 
         <div class="form-bottom">
-          <p>By booking, you agree that our team may contact you about your ride.</p>
+          <p>By submitting, you request a booking pending confirmation. Review our <a href="/terms">Terms</a> &amp; <a href="/cancellation-policy">Cancellation Policy</a>.</p>
           <button class="btn btn-dark" type="submit" id="submitBooking">
             Request a ride <span>&nearr;</span>
           </button>
@@ -673,29 +710,29 @@
           <div class="highlight-item">
             <div class="highlight-icon">&#9889;</div>
             <div>
-              <strong>100% On-Time</strong>
-              <small>Timely pickups guaranteed</small>
+              <strong>Punctual Pickups</strong>
+              <small>Scheduled timely pickup commitment</small>
             </div>
           </div>
           <div class="highlight-item">
             <div class="highlight-icon">&#128737;</div>
             <div>
-              <strong>Verified Chauffeurs</strong>
-              <small>Police-verified drivers</small>
+              <strong>Experienced Drivers</strong>
+              <small>Local &amp; highway route knowledge</small>
             </div>
           </div>
           <div class="highlight-item">
             <div class="highlight-icon">&#128663;</div>
             <div>
               <strong>Clean AC Fleet</strong>
-              <small>Sanitized after each trip</small>
+              <small>Well-maintained vehicles</small>
             </div>
           </div>
           <div class="highlight-item">
             <div class="highlight-icon">&#128176;</div>
             <div>
-              <strong>Zero Hidden Fares</strong>
-              <small>Transparent fixed billing</small>
+              <strong>Transparent Fares</strong>
+              <small>Clear quote before dispatch</small>
             </div>
           </div>
         </div>
@@ -882,6 +919,16 @@
           <span>Website Designed &amp; Developed by <b style="color: #0F172A;">Mangalam Tiwary</b></span>
         </div>
       </div>
+    </div>
+
+    <div class="footer-legal-links">
+      <a href="/about">About Us</a>
+      <a href="/contact">Contact Us</a>
+      <a href="/fare-policy">Fare Policy</a>
+      <a href="/cancellation-policy">Cancellation Policy</a>
+      <a href="/refund-policy">Refund Policy</a>
+      <a href="/privacy-policy">Privacy Policy</a>
+      <a href="/terms">Terms &amp; Conditions</a>
     </div>
 
     <div class="footer-bottom-bar">
