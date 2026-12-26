@@ -166,10 +166,70 @@ function createApp(options = {}) {
   const adminPass = (process.env.ADMIN_PASSWORD || '').trim();
   let sessionSecret = (process.env.SESSION_SECRET || '').trim();
   if (!sessionSecret) {
-    if (isProduction) {
-      console.warn('WARNING: SESSION_SECRET is not set in production. Generating ephemeral random secret; sessions will reset on restart.');
+    if (adminPass) {
+      // Deterministic secret derived from ADMIN_PASSWORD so admin stays signed in across Render restarts/sleeps
+      sessionSecret = Buffer.from(
+        crypto.hkdfSync('sha256', adminPass, 'northride-session-salt-v1', 'express-session-secret', 32)
+      ).toString('hex');
+    } else {
+      const persisted = db.prepare("SELECT value FROM settings WHERE key = 'session_secret_persisted'").get();
+      if (persisted?.value) {
+        sessionSecret = persisted.value;
+      } else {
+        sessionSecret = crypto.randomBytes(32).toString('hex');
+        db.prepare(`
+          INSERT INTO settings (key, value) VALUES ('session_secret_persisted', ?)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        `).run(sessionSecret);
+      }
     }
-    sessionSecret = crypto.randomBytes(32).toString('hex');
+  }
+  const rememberKey = Buffer.from(
+    crypto.hkdfSync('sha256', sessionSecret, 'northride-remember-v1', 'admin-remember-cookie', 32)
+  );
+  const REMEMBER_COOKIE = 'northride.remember';
+  const PERMANENT_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+
+  function parseCookies(cookieHeader) {
+    const out = {};
+    if (!cookieHeader || typeof cookieHeader !== 'string') return out;
+    for (const part of cookieHeader.split(';')) {
+      const eq = part.indexOf('=');
+      if (eq <= 0) continue;
+      const key = part.slice(0, eq).trim();
+      const val = part.slice(eq + 1).trim();
+      try { out[key] = decodeURIComponent(val); } catch { out[key] = val; }
+    }
+    return out;
+  }
+
+  function computeAdminPwTag(adminRow) {
+    return crypto.createHmac('sha256', rememberKey)
+      .update(String(adminPass || adminRow?.password_hash || ''))
+      .digest('hex')
+      .slice(0, 16);
+  }
+
+  function computeAdminCsrf(tokenB64) {
+    return crypto.createHmac('sha256', rememberKey)
+      .update(`${tokenB64}:csrf`)
+      .digest('hex')
+      .slice(0, 48);
+  }
+
+  function issueRememberCookie(req, res, adminRow) {
+    const payload = { u: adminRow.username, iat: Date.now(), pt: computeAdminPwTag(adminRow) };
+    const b64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const sig = crypto.createHmac('sha256', rememberKey).update(b64).digest('base64url');
+    const isHttps = Boolean(req.secure || req.headers['x-forwarded-proto'] === 'https');
+    res.cookie(REMEMBER_COOKIE, `${b64}.${sig}`, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: isProduction && isHttps,
+      maxAge: PERMANENT_MAX_AGE_MS,
+      path: '/'
+    });
+    return computeAdminCsrf(b64);
   }
 
   // Persistent reviews JSON store helpers
@@ -414,13 +474,14 @@ function createApp(options = {}) {
   const sessionConfig = {
     secret: sessionSecret,
     resave: false,
+    rolling: true,
     saveUninitialized: false,
     name: 'northride.sid',
     cookie: {
       httpOnly: true,
       sameSite: 'lax',
       secure: isProduction ? 'auto' : false,
-      maxAge: 8 * 60 * 60 * 1000
+      maxAge: PERMANENT_MAX_AGE_MS
     }
   };
   if (!options.useMemorySessionStore) {
@@ -430,6 +491,38 @@ function createApp(options = {}) {
     });
   }
   app.use(session(sessionConfig));
+
+  // Auto-restore admin session from stateless signed httpOnly remember cookie across Render restarts/redeploys
+  app.use((req, res, next) => {
+    if (!req.session?.admin) {
+      const token = parseCookies(req.headers.cookie)[REMEMBER_COOKIE];
+      if (token && token.includes('.')) {
+        const dotIdx = token.lastIndexOf('.');
+        const b64 = token.slice(0, dotIdx);
+        const sig = token.slice(dotIdx + 1);
+        const expected = crypto.createHmac('sha256', rememberKey).update(b64).digest('base64url');
+        const sigBuf = Buffer.from(sig, 'utf8');
+        const expBuf = Buffer.from(expected, 'utf8');
+        if (sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf)) {
+          try {
+            const payload = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
+            const revokedRow = db.prepare("SELECT value FROM settings WHERE key = 'admin_logout_revoked_at'").get();
+            const isRevoked = revokedRow && Number(payload.iat) <= Number(revokedRow.value);
+            if (!isRevoked && payload.u && payload.pt) {
+              const adminRow = db.prepare('SELECT * FROM admins WHERE LOWER(username) = LOWER(?)').get(String(payload.u));
+              if (adminRow && payload.pt === computeAdminPwTag(adminRow)) {
+                req.session.admin = { id: adminRow.id, username: adminRow.username };
+                if (!req.session.csrfToken) {
+                  req.session.csrfToken = computeAdminCsrf(b64);
+                }
+              }
+            }
+          } catch {}
+        }
+      }
+    }
+    next();
+  });
 
   const makeLimiter = (cfg) => disableRateLimit ? (req, res, next) => next() : rateLimit(cfg);
 
@@ -1159,7 +1252,7 @@ function createApp(options = {}) {
       if (error) {
         return res.status(500).json({ error: 'Could not start secure session.' });
       }
-      const csrfToken = crypto.randomBytes(24).toString('hex');
+      const csrfToken = issueRememberCookie(req, res, row);
       req.session.admin = { id: row.id, username: row.username };
       req.session.csrfToken = csrfToken;
 
@@ -1173,14 +1266,28 @@ function createApp(options = {}) {
   });
 
   app.post('/api/admin/logout', requireAdmin, requireCsrf, (req, res) => {
+    try {
+      db.prepare(`
+        INSERT INTO settings (key, value) VALUES ('admin_logout_revoked_at', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `).run(String(Date.now()));
+    } catch {}
     req.session.destroy(error => {
       if (error) {
         return res.status(500).json({ error: 'Logout failed.' });
       }
+      const isHttps = Boolean(req.secure || req.headers['x-forwarded-proto'] === 'https');
       res.clearCookie('northride.sid', {
         httpOnly: true,
         sameSite: 'lax',
-        secure: isProduction
+        secure: isProduction && isHttps,
+        path: '/'
+      });
+      res.clearCookie(REMEMBER_COOKIE, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: isProduction && isHttps,
+        path: '/'
       });
       return res.json({ ok: true });
     });
@@ -1939,11 +2046,12 @@ function createApp(options = {}) {
         status: retryRes.outcome?.status || 'Failed',
         providerMessageId: retryRes.outcome?.messageId || null,
         errorCode: retryRes.outcome?.errorCode || null,
-        errorMessage: retryRes.outcome?.errorMessage || null
+        errorMessage: retryRes.outcome?.errorMessage || null,
+        fallbackDeliveredTo: retryRes.outcome?.fallbackDeliveredTo || null
       });
     }
 
-    const anyOk = results.some(r => r.ok);
+    const anyOk = results.some(r => r.ok || r.fallbackDeliveredTo);
     const allOk = results.every(r => r.ok);
     return res.status(anyOk ? 200 : 502).json({ ok: allOk, anyOk, results });
   });
@@ -2046,7 +2154,10 @@ function createApp(options = {}) {
     if (!row || !bcrypt.compareSync(current, row.password_hash)) {
       return res.status(400).json({ error: 'Current password is incorrect.' });
     }
-    db.prepare('UPDATE admins SET password_hash = ? WHERE id = ?').run(bcrypt.hashSync(next, 12), req.session.admin.id);
+    const newHash = bcrypt.hashSync(next, 12);
+    db.prepare('UPDATE admins SET password_hash = ? WHERE id = ?').run(newHash, req.session.admin.id);
+    const updatedRow = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.session.admin.id);
+    if (updatedRow) issueRememberCookie(req, res, updatedRow);
     return res.json({ ok: true });
   });
 

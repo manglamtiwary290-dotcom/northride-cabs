@@ -11,7 +11,11 @@ const api = async (url, options = {}) => {
   }
   const r = await fetch(url, { ...options, headers });
   const d = await r.json().catch(() => ({ error: 'Unexpected server response.' }));
-  if (!r.ok) throw new Error(d.error || 'Request failed');
+  if (!r.ok) {
+    const err = new Error(d.error || 'Request failed');
+    err.status = r.status;
+    throw err;
+  }
   return d;
 };
 
@@ -23,8 +27,10 @@ let sound = true;
 try { sound = localStorage.getItem('nr_admin_sound') !== '0'; } catch {}
 let ctx = null;
 let alarmRepeatTimer = null;
-let alarmCyclesRemaining = 0;
+let alarmActive = false;
 let audioUnlocked = false;
+let wakeLockRef = null;
+let bellWavUrl = null;
 let allBookings = [];
 let filteredBookings = [];
 let bookingPage = 1;
@@ -141,7 +147,71 @@ function showApp(on) {
     dashboard.hidden = !on;
     dashboard.style.display = on ? '' : 'none';
   }
-  if (on) refreshAll();
+  if (on) {
+    requestWakeLock();
+    refreshAll();
+  } else {
+    stopBookingAlarm();
+    releaseWakeLock();
+  }
+}
+
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator && !wakeLockRef && document.visibilityState === 'visible') {
+      wakeLockRef = await navigator.wakeLock.request('screen');
+      wakeLockRef.addEventListener('release', () => { wakeLockRef = null; });
+    }
+  } catch {}
+}
+
+function releaseWakeLock() {
+  try {
+    if (wakeLockRef) {
+      wakeLockRef.release().catch(() => {});
+      wakeLockRef = null;
+    }
+  } catch {}
+}
+
+function buildLoudBellWavUrl() {
+  if (bellWavUrl) return bellWavUrl;
+  try {
+    const sampleRate = 22050;
+    const durationSec = 1.2;
+    const numSamples = Math.floor(sampleRate * durationSec);
+    const dataSize = numSamples * 2;
+    const buffer = new ArrayBuffer(44 + dataSize);
+    const view = new DataView(buffer);
+    const writeStr = (off, str) => { for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)); };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + dataSize, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, dataSize, true);
+
+    for (let i = 0; i < numSamples; i++) {
+      const t = i / sampleRate;
+      const step = Math.floor(t * 5);
+      const freq = step % 2 === 0 ? 987.77 : 1318.51;
+      const localT = (t * 5) - step;
+      const env = Math.min(1, localT * 20) * Math.min(1, (1 - localT) * 12);
+      const sample = (Math.sin(2 * Math.PI * freq * t) * 0.65 + Math.sin(2 * Math.PI * freq * 2 * t) * 0.3) * env;
+      view.setInt16(44 + i * 2, Math.max(-32767, Math.min(32767, Math.round(sample * 32000))), true);
+    }
+    bellWavUrl = URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+    return bellWavUrl;
+  } catch {
+    return null;
+  }
 }
 
 $('#toggleLoginPwBtn')?.addEventListener('click', () => {
@@ -237,7 +307,7 @@ function updateAlarmStatusUi() {
     btn.textContent = '🔇 Siren Muted';
   } else if (audioUnlocked && ctx && ctx.state === 'running') {
     btn.className = 'small-btn alarm-status-pill armed';
-    btn.textContent = '🔊 Loud Siren Armed (MAX)';
+    btn.textContent = '🔊 24×7 Loud Siren Armed (MAX)';
   } else {
     btn.className = 'small-btn alarm-status-pill';
     btn.textContent = '🔔 Tap to Arm Loud Siren';
@@ -324,6 +394,16 @@ function playLoudBookingSiren(spokenText = '') {
     });
   } catch {}
 
+  // HTML5 WAV bell backup for guaranteed loudness across mobile browsers
+  try {
+    const wav = buildLoudBellWavUrl();
+    if (wav) {
+      const a = new Audio(wav);
+      a.volume = 1.0;
+      a.play().catch(() => {});
+    }
+  } catch {}
+
   try {
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -337,11 +417,11 @@ function playLoudBookingSiren(spokenText = '') {
 }
 
 function stopBookingAlarm() {
+  alarmActive = false;
   if (alarmRepeatTimer) {
     clearInterval(alarmRepeatTimer);
     alarmRepeatTimer = null;
   }
-  alarmCyclesRemaining = 0;
   const banner = $('#liveAlarmBanner');
   if (banner) banner.hidden = true;
   try { window.speechSynthesis?.cancel(); } catch {}
@@ -361,19 +441,19 @@ function triggerNewBookingAlarm(addedBookings) {
   if (nb) nb.hidden = false;
 
   const spoken = `Attention! New taxi booking received on NorthRide Cabs from ${latest.pickup || 'customer'} to ${latest.dropoff || 'destination'}.`;
+  alarmActive = true;
   playLoudBookingSiren(spoken);
 
+  // Continuous 24x7 non-stop repeating siren until admin explicitly stops/views/confirms the booking
   if (alarmRepeatTimer) clearInterval(alarmRepeatTimer);
-  alarmCyclesRemaining = 11;
   alarmRepeatTimer = setInterval(() => {
-    if (alarmCyclesRemaining <= 0 || !sound) {
+    if (!alarmActive || !sound) {
       clearInterval(alarmRepeatTimer);
       alarmRepeatTimer = null;
       return;
     }
-    alarmCyclesRemaining--;
     playLoudBookingSiren(spoken);
-  }, 5500);
+  }, 4500);
 }
 
 const soundToggleEl = $('#soundToggle');
@@ -662,6 +742,7 @@ function renderBookingsPage() {
 
   container.querySelectorAll('[data-quick-reject]').forEach(btn => {
     btn.onclick = () => {
+      stopBookingAlarm();
       const reason = prompt('Reason for rejecting this booking (optional):', 'No vehicle available for selected slot');
       if (reason === null) return;
       updateBookingStatus(btn.dataset.quickReject, 'Rejected', reason);
@@ -669,6 +750,7 @@ function renderBookingsPage() {
   });
   container.querySelectorAll('[data-quick-cancel]').forEach(btn => {
     btn.onclick = () => {
+      stopBookingAlarm();
       const reason = prompt('Reason for cancelling this booking (optional):', 'Cancelled by customer/admin');
       if (reason === null) return;
       updateBookingStatus(btn.dataset.quickCancel, 'Cancelled', reason);
@@ -681,7 +763,10 @@ function renderBookingsPage() {
     };
   });
   container.querySelectorAll('[data-view-booking]').forEach(btn => {
-    btn.onclick = () => openBookingDetails(btn.dataset.viewBooking);
+    btn.onclick = () => {
+      stopBookingAlarm();
+      openBookingDetails(btn.dataset.viewBooking);
+    };
   });
 }
 
@@ -892,7 +977,13 @@ async function loadBookings() {
     }
     filterBookings(false);
     loadMetrics();
-  } catch (e) { notice(e.message, true); }
+  } catch (e) {
+    if (e && e.status === 401) {
+      check();
+    } else {
+      console.warn('Transient booking poll retry:', e?.message || e);
+    }
+  }
 }
 
 // ----------------------------------------------------
@@ -1452,7 +1543,11 @@ $('#testAllEmailsBtn')?.addEventListener('click', async () => {
   }
   try {
     const r = await api('/api/admin/notifications/test-all-emails', { method: 'POST', body: '{}' });
-    const summary = (r.results || []).map(x => `${x.address}: ${x.ok ? '✓ Sent (' + x.status + ')' : '✗ ' + (x.errorMessage || x.errorCode)}`).join(' | ');
+    const summary = (r.results || []).map(x => {
+      if (x.ok) return `${x.address}: ✓ Sent (${x.status})`;
+      if (x.fallbackDeliveredTo) return `${x.address}: ⚠ Resend sandbox redirected → ✓ Delivered to ${x.fallbackDeliveredTo} (Verify domain or add Gmail App Password for direct delivery)`;
+      return `${x.address}: ✗ ${x.errorMessage || x.errorCode}`;
+    }).join(' | ');
     if (resEl) {
       resEl.className = 'admin-notice' + (r.allOk ? '' : ' error');
       resEl.textContent = summary || 'Done.';
@@ -1471,8 +1566,27 @@ async function refreshAll() {
   await Promise.all([loadBookings(), loadMetrics(), loadNotifications(), loadUsers(), loadReviews(), loadCars(), loadPayments(), loadFarePrices(), loadNotificationSettings(), loadNotificationRecipients(), loadEmailSenderConfig(), loadSiteSettings(), refreshPushStatus()]);
 }
 
-setInterval(() => { if (!$('#dashboard').hidden) loadBookings(); }, 6000);
+// 24x7 fast booking polling (5s — keeps live alerts instant & Render awake while open)
+setInterval(() => { if (!$('#dashboard').hidden) loadBookings(); }, 5000);
+
+// 24x7 AudioContext keep-alive so browsers don't suspend the siren overnight
+setInterval(() => {
+  if (!$('#dashboard').hidden && sound && audioUnlocked && ctx) {
+    try {
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {}
+  }
+}, 20000);
+
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && !$('#dashboard').hidden) loadBookings();
+  if (!document.hidden && !$('#dashboard').hidden) {
+    requestWakeLock();
+    loadBookings();
+  }
 });
 check();

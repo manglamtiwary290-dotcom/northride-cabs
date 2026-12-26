@@ -456,7 +456,7 @@ test('TEST 5: Instant 1-step booking DOM, duplicate route boxes removed, Royal B
 
   try {
     const home = await (await fetch(`${baseUrl}/`)).text();
-    for (const marker of ['instant-booking-form', 'bookingScheduleGrid', 'instant-customer-grid', 'instantFleetStrip', 'bookingSuccessScreen', 'why-northride', 'application/ld+json', 'rel="canonical"', 'Chandigarh Taxi Service', '/styles.css?v=20260421', 'One Way', 'Round Trip', 'Local Rental', 'Airport Transfer', 'Outstation']) {
+    for (const marker of ['instant-booking-form', 'bookingScheduleGrid', 'instant-customer-grid', 'instantFleetStrip', 'bookingSuccessScreen', 'why-northride', 'application/ld+json', 'rel="canonical"', 'Chandigarh Taxi Service', '/styles.css?v=20260422', 'One Way', 'Round Trip', 'Local Rental', 'Airport Transfer', 'Outstation']) {
       assert.ok(home.includes(marker), `Homepage missing expected marker: ${marker}`);
     }
     assert.ok(!home.includes('quick-routes-wrap'), 'Duplicate Popular Routes box must be removed from #booking');
@@ -466,7 +466,7 @@ test('TEST 5: Instant 1-step booking DOM, duplicate route boxes removed, Royal B
     assert.ok(!appJs.includes('Est. on route'), 'Stale "Est. on route" label must not appear in app.js');
 
     const admin = await (await fetch(`${baseUrl}/admin.html`)).text();
-    for (const marker of ['admin-shell', 'admin-sidebar', 'confirmRideModal', 'emailSenderConfigForm', 'testAllEmailsBtn', 'emailRecipientsList', 'waRecipientsList', 'alarmStatusBtn', 'testSoundBtn', 'enablePushAlertsBtn', 'liveAlarmBanner', '/styles.css?v=20260421']) {
+    for (const marker of ['admin-shell', 'admin-sidebar', 'confirmRideModal', 'emailSenderConfigForm', 'testAllEmailsBtn', 'emailRecipientsList', 'waRecipientsList', 'alarmStatusBtn', 'testSoundBtn', 'enablePushAlertsBtn', 'liveAlarmBanner', '/styles.css?v=20260422']) {
       assert.ok(admin.includes(marker), `Admin page missing expected marker: ${marker}`);
     }
 
@@ -659,5 +659,119 @@ test('TEST 6: Zero-key Web Push VAPID + RFC 8291 encryption & 1-key Resend defau
     assert.ok(Buffer.isBuffer(pushedRequests[0].init.body) && pushedRequests[0].init.body.length > 86);
   } finally {
     await env.cleanup(server);
+  }
+});
+
+test('TEST 8: Permanent admin login across restart (remember cookie), logout revocation & Resend sandbox owner fallback', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'northride-perm-'));
+  const dbPath = path.join(dir, 'perm.sqlite');
+  const reviewsFile = path.join(dir, 'reviews.json');
+  fs.writeFileSync(reviewsFile, '[]', 'utf8');
+
+  const prevPass = process.env.ADMIN_PASSWORD;
+  const prevUser = process.env.ADMIN_USERNAME;
+  const prevSec = process.env.SESSION_SECRET;
+  process.env.ADMIN_USERNAME = 'owner';
+  process.env.ADMIN_PASSWORD = 'PermanentLoginPass!2026';
+  delete process.env.SESSION_SECRET;
+
+  const mockResendFallback = {
+    ...emailReal,
+    async sendEmail({ to }) {
+      if (to === 'other-owner@example.com') {
+        return {
+          ok: false,
+          provider: 'resend',
+          retryable: false,
+          errorCode: 'RESEND_SANDBOX_RESTRICTED',
+          sandboxOwnerEmail: 'signup-owner@example.com',
+          errorMessage: 'Resend sandbox mode only delivers to signup-owner@example.com'
+        };
+      }
+      return { ok: true, provider: 'resend', messageId: 're_sandbox_delivered' };
+    }
+  };
+
+  let s1, s2;
+  const ctx1 = createApp({
+    dbPath, reviewsFile, useMemorySessionStore: true, disableRateLimit: true, disableAutoDispatch: true, skipSeed: true,
+    emailProvider: mockResendFallback
+  });
+  let ctx2;
+
+  try {
+    s1 = ctx1.app.listen(0);
+    await new Promise(r => s1.once('listening', r));
+    const url1 = `http://127.0.0.1:${s1.address().port}`;
+
+    // 1. Admin logs in -> receives northride.remember cookie
+    const loginRes = await fetch(`${url1}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'owner', password: 'PermanentLoginPass!2026' })
+    });
+    assert.equal(loginRes.status, 200);
+    const setCookies = loginRes.headers.getSetCookie ? loginRes.headers.getSetCookie() : [loginRes.headers.get('set-cookie')];
+    const rememberPair = setCookies.find(c => c && c.startsWith('northride.remember='))?.split(';')[0];
+    assert.ok(rememberPair, 'Login must issue northride.remember cookie');
+
+    // 2. Test Resend sandbox owner fallback: original job honestly Permanently Failed, fallback job Accepted By Provider
+    ctx1.notificationEngine.enqueueJob({
+      idempotencyKey: 'sandbox_test:owner_new_booking:1',
+      bookingId: 1,
+      bookingReference: 'NRC-SBX-1',
+      channel: 'email',
+      recipient: 'other-owner@example.com',
+      eventType: 'owner_new_booking',
+      payload: { subject: 'New Booking', text: 'Details', html: '<p>Details</p>' },
+      maxAttempts: 1
+    });
+    await ctx1.notificationEngine.processPendingJobs();
+    const origJob = ctx1.db.prepare("SELECT status, last_error_code FROM notification_jobs WHERE recipient = 'other-owner@example.com'").get();
+    const fbJob = ctx1.db.prepare("SELECT status, provider_message_id FROM notification_jobs WHERE recipient = 'signup-owner@example.com'").get();
+    assert.equal(origJob.status, 'Permanently Failed');
+    assert.equal(origJob.last_error_code, 'RESEND_SANDBOX_RESTRICTED');
+    assert.ok(fbJob && fbJob.status === 'Accepted By Provider', 'Fallback email must be delivered to Resend signup owner email');
+
+    // 3. Simulate full server restart (brand new memory session store, same DB & ADMIN_PASSWORD)
+    s1.closeAllConnections?.();
+    await new Promise(r => s1.close(() => r()));
+    s1 = null;
+    ctx1.db.close();
+
+    ctx2 = createApp({
+      dbPath, reviewsFile, useMemorySessionStore: true, disableRateLimit: true, disableAutoDispatch: true, skipSeed: true,
+      emailProvider: mockResendFallback
+    });
+    s2 = ctx2.app.listen(0);
+    await new Promise(r => s2.once('listening', r));
+    const url2 = `http://127.0.0.1:${s2.address().port}`;
+
+    // Send ONLY northride.remember cookie (no northride.sid!) -> MUST stay logged in!
+    const meRes = await (await fetch(`${url2}/api/admin/me`, { headers: { Cookie: rememberPair } })).json();
+    assert.equal(meRes.loggedIn, true, 'Admin must stay logged in across server restarts via remember cookie');
+    assert.ok(meRes.csrfToken);
+
+    const bookingsRes = await fetch(`${url2}/api/admin/bookings`, { headers: { Cookie: rememberPair } });
+    assert.equal(bookingsRes.status, 200);
+
+    // 4. Explicit Sign Out revokes the remember cookie permanently
+    const logoutRes = await fetch(`${url2}/api/admin/logout`, {
+      method: 'POST',
+      headers: { Cookie: rememberPair, 'X-CSRF-Token': meRes.csrfToken }
+    });
+    assert.equal(logoutRes.status, 200);
+
+    const afterLogoutMe = await (await fetch(`${url2}/api/admin/me`, { headers: { Cookie: rememberPair } })).json();
+    assert.equal(afterLogoutMe.loggedIn, false, 'Old remember cookie must NOT work after explicit sign out');
+  } finally {
+    if (s1) { s1.closeAllConnections?.(); await new Promise(r => s1.close(() => r())); }
+    if (s2) { s2.closeAllConnections?.(); await new Promise(r => s2.close(() => r())); }
+    try { ctx1.db.close(); } catch {}
+    try { ctx2?.db.close(); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (prevPass === undefined) delete process.env.ADMIN_PASSWORD; else process.env.ADMIN_PASSWORD = prevPass;
+    if (prevUser === undefined) delete process.env.ADMIN_USERNAME; else process.env.ADMIN_USERNAME = prevUser;
+    if (prevSec === undefined) delete process.env.SESSION_SECRET; else process.env.SESSION_SECRET = prevSec;
   }
 });
