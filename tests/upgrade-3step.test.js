@@ -448,7 +448,7 @@ test('TEST 4: Validation rules, SMS fallback on customer WA failure, and admin f
   }
 });
 
-test('TEST 5: 3-step wizard DOM, Asian Paints luxury light palette, cache-busting & Chandigarh Taxi SEO', async () => {
+test('TEST 5: Instant 1-step booking DOM, duplicate route boxes removed, Royal Blue + Amber palette & SEO', async () => {
   const env = setupTestServer();
   const server = env.ctx.app.listen(0);
   await new Promise(r => server.once('listening', r));
@@ -456,27 +456,27 @@ test('TEST 5: 3-step wizard DOM, Asian Paints luxury light palette, cache-bustin
 
   try {
     const home = await (await fetch(`${baseUrl}/`)).text();
-    for (const marker of ['wizardStep1', 'wizardStep2', 'wizardStep3', 'wizard-stepper', 'bookingSuccessScreen', 'quick-route-chips', 'why-northride', 'application/ld+json', 'rel="canonical"', 'Chandigarh Taxi Service', '/styles.css?v=']) {
+    for (const marker of ['instant-booking-form', 'instantFleetStrip', 'bookingSuccessScreen', 'why-northride', 'application/ld+json', 'rel="canonical"', 'Chandigarh Taxi Service', '/styles.css?v=20260420', 'One Way', 'Round Trip', 'Local Rental', 'Airport Transfer', 'Outstation']) {
       assert.ok(home.includes(marker), `Homepage missing expected marker: ${marker}`);
     }
+    assert.ok(!home.includes('quick-routes-wrap'), 'Duplicate Popular Routes box must be removed from #booking');
+    assert.ok(!home.includes('wizard-stepper'), 'Multi-step stepper must be removed for instant 1-step booking');
 
     const admin = await (await fetch(`${baseUrl}/admin.html`)).text();
-    for (const marker of ['admin-shell', 'admin-sidebar', 'confirmRideModal', 'emailRecipientsList', 'waRecipientsList', 'alarmStatusBtn', 'testSoundBtn', 'enablePushAlertsBtn', 'liveAlarmBanner', '/styles.css?v=']) {
+    for (const marker of ['admin-shell', 'admin-sidebar', 'confirmRideModal', 'emailSenderConfigForm', 'testAllEmailsBtn', 'emailRecipientsList', 'waRecipientsList', 'alarmStatusBtn', 'testSoundBtn', 'enablePushAlertsBtn', 'liveAlarmBanner', '/styles.css?v=20260420']) {
       assert.ok(admin.includes(marker), `Admin page missing expected marker: ${marker}`);
     }
 
     const cssRes = await fetch(`${baseUrl}/styles.css`);
     assert.ok((cssRes.headers.get('cache-control') || '').includes('no-cache'), '/styles.css must send no-cache header');
     const css = await cssRes.text();
-    assert.ok(css.includes('#6D3B5E'), 'CSS must include Asian Paints Cardinal #6D3B5E');
-    assert.ok(css.includes('#FAF8F5'), 'CSS must include Faded Parchment #FAF8F5');
-    assert.ok(css.includes('#EEF1EB'), 'CSS must include Asian Paints Moonlit Silk #EEF1EB');
+    assert.ok(css.includes('#1D4ED8'), 'CSS must include Royal Blue #1D4ED8');
+    assert.ok(css.includes('#F59E0B'), 'CSS must include Amber Gold #F59E0B');
     assert.ok(css.includes('#059669'), 'CSS must include Emerald #059669');
+    assert.ok(css.includes('.instant-car-tile'), 'CSS must style instant cab selector tiles');
     assert.ok(css.includes('input[type="hidden"]'), 'CSS must explicitly hide hidden inputs');
     assert.ok(css.includes('.admin-login-shell[hidden]'), 'CSS must hide login panel when [hidden]');
-    assert.ok(css.includes('.booking-form#bookingForm .field[hidden]'), 'CSS must hide conditional fields like returnDateWrap when [hidden]');
-    assert.ok(css.includes('.route-chip .rc-route'), 'CSS must style structured route boxes');
-    assert.ok(!css.toLowerCase().includes('#174b3a'), 'Rejected Forest Green #174B3A must not remain in CSS');
+    assert.ok(!css.toLowerCase().includes('#6d3b5e'), 'Old Cardinal Plum #6D3B5E must not remain in CSS');
     assert.ok(css.includes('@media (max-width: 700px)'), 'CSS must include mobile breakpoint');
 
     const swRes = await fetch(`${baseUrl}/sw.js`);
@@ -560,7 +560,7 @@ test('TEST 6: Zero-key Web Push VAPID + RFC 8291 encryption & 1-key Resend defau
       global.fetch = origFetch;
     }
 
-    const subRes = await fetch(`${baseUrl}/api/admin/push/subscribe`, {
+    const envRes = await fetch(`${baseUrl}/api/admin/push/subscribe`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie, 'X-CSRF-Token': csrfToken },
       body: JSON.stringify({
@@ -571,8 +571,72 @@ test('TEST 6: Zero-key Web Push VAPID + RFC 8291 encryption & 1-key Resend defau
         }
       })
     });
-    assert.equal(subRes.status, 201);
-    assert.equal((await subRes.json()).subscriptionCount, 1);
+    assert.equal(envRes.status, 201);
+    assert.equal((await envRes.json()).subscriptionCount, 1);
+
+    // TEST 7: Email delivery fixes — Gmail from auto-switch, Resend unverified domain retry,
+    // write-only /api/admin/email-config masking & omitted paymentMethod default on booking
+    const gmEnv = emailReal.getEmailEnv({ resendApiKey: 're_test_123', fromAddress: 'owner@gmail.com' });
+    assert.equal(gmEnv.fromAddress, 'onboarding@resend.dev', 'Gmail from must auto-switch to onboarding@resend.dev on Resend');
+    assert.equal(gmEnv.replyTo, 'owner@gmail.com', 'Gmail from must be preserved as reply_to');
+
+    const sentPayloads = [];
+    const origFetchEmail = global.fetch;
+    global.fetch = async (url, init) => {
+      sentPayloads.push(JSON.parse(init.body));
+      if (sentPayloads.length === 1) {
+        return { ok: false, status: 403, json: async () => ({ message: 'The domain northridecab.in is not verified.' }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ id: 're_fallback_ok' }) };
+    };
+    try {
+      const fbRes = await emailReal.sendViaResend({
+        env: { apiKey: 're_test_123', fromName: 'NorthRide Cabs', fromAddress: 'bookings@northridecab.in', replyTo: '' },
+        to: 'owner@example.com',
+        subject: 'Test',
+        html: '<p>Hi</p>',
+        text: 'Hi',
+        idempotencyKey: 'idem_fb_1'
+      });
+      assert.equal(fbRes.ok, true, 'Unverified custom domain must auto-retry with onboarding@resend.dev');
+      assert.equal(sentPayloads.length, 2);
+      assert.ok(sentPayloads[1].from.includes('onboarding@resend.dev'));
+    } finally {
+      global.fetch = origFetchEmail;
+    }
+
+    // Write-only email-config never leaks password or API key
+    const saveCfg = await fetch(`${baseUrl}/api/admin/email-config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie, 'X-CSRF-Token': csrfToken },
+      body: JSON.stringify({ mode: 'smtp', smtpUser: 'sender@gmail.com', smtpPass: 'abcd efgh ijkl mnop' })
+    });
+    assert.equal(saveCfg.status, 200);
+    const getCfgText = await (await fetch(`${baseUrl}/api/admin/email-config`, { headers: { Cookie: cookie } })).text();
+    assert.ok(!getCfgText.includes('abcdefghijklmnop'), 'SMTP app password must never be exposed by GET /api/admin/email-config');
+    assert.equal(JSON.parse(getCfgText).hasSmtpPass, true);
+
+    const pubAfterCfg = await (await fetch(`${baseUrl}/api/public-data`)).text();
+    assert.ok(!pubAfterCfg.includes('email_provider_config') && !pubAfterCfg.includes('abcdefghijklmnop'));
+
+    // Fast booking omitting paymentMethod still succeeds using first active payment option
+    env.ctx.db.prepare("INSERT INTO payments (name, details, active) VALUES ('Cash', 'Pay driver', 1)").run();
+    const fastBookingRes = await fetch(`${baseUrl}/api/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Fast Rider',
+        phone: '9876501234',
+        tripType: 'Local Rental',
+        carCategory: 'Sedan',
+        pickup: 'Chandigarh',
+        pickupDate: futureDateStr(3),
+        pickupTime: '11:00',
+        passengerCount: 2,
+        whatsappOptIn: true
+      })
+    });
+    assert.equal(fastBookingRes.status, 201, 'Local Rental with omitted dropoff & paymentMethod must succeed');
 
     // Verify RFC 8291 encryption & VAPID sendPushToAll directly with mock fetch
     const sendRes = await webPush.sendPushToAll(

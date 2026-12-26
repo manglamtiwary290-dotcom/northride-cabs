@@ -145,6 +145,18 @@ function createApp(options = {}) {
   const whatsappProvider = options.whatsappProvider || defaultWhatsAppProvider;
   const webPushProvider = options.webPushProvider || defaultWebPushProvider;
   const smsProvider = options.smsProvider || createSmsProvider();
+
+  function readStoredEmailConfig() {
+    try {
+      const row = db.prepare("SELECT value FROM settings WHERE key = 'email_provider_config'").get();
+      return row?.value ? (JSON.parse(row.value) || {}) : {};
+    } catch {
+      return {};
+    }
+  }
+  if (typeof emailProvider.setEmailConfigGetter === 'function') {
+    emailProvider.setEmailConfigGetter(readStoredEmailConfig);
+  }
   const publicBaseUrl = (options.publicBaseUrl || process.env.PUBLIC_BASE_URL || 'https://northridecab.in').replace(/\/+$/, '');
   const disableRateLimit = Boolean(options.disableRateLimit);
   const sessionDbDir = options.sessionDbDir || __dirname;
@@ -708,11 +720,33 @@ function createApp(options = {}) {
 
     if (
       !b.name || b.name.length < 2 || !b.tripType ||
-      !b.carCategory || !b.pickup || !b.dropoff ||
-      !b.pickupDate || !b.pickupTime || !b.paymentMethod
+      !b.carCategory || !b.pickup || !b.pickupDate || !b.pickupTime
     ) {
       return res.status(400).json({
         error: 'Please complete all required fields.'
+      });
+    }
+
+    if (!b.dropoff) {
+      if (b.tripType.toLowerCase().includes('local')) {
+        b.dropoff = `${b.pickup} Local Rental`;
+      } else {
+        return res.status(400).json({
+          error: 'Please enter a drop location.'
+        });
+      }
+    }
+
+    if (!b.paymentMethod) {
+      try {
+        const firstPay = db.prepare('SELECT name FROM payments WHERE active = 1 ORDER BY id ASC LIMIT 1').get();
+        if (firstPay?.name) b.paymentMethod = firstPay.name;
+      } catch {}
+    }
+
+    if (!b.paymentMethod) {
+      return res.status(400).json({
+        error: 'Please choose a payment option.'
       });
     }
 
@@ -1806,6 +1840,112 @@ function createApp(options = {}) {
       whatsappProvider.testWhatsAppConnection()
     ]);
     return res.json({ email, whatsapp });
+  });
+
+  // WRITE-ONLY EMAIL SENDER CONFIG (Gmail SMTP App Password or Resend API Key)
+  app.get('/api/admin/email-config', requireAdmin, (req, res) => {
+    const stored = readStoredEmailConfig();
+    const env = emailProvider.getEmailEnv(stored);
+    return res.json({
+      mode: stored.mode || env.provider,
+      smtpHost: stored.smtpHost || env.smtpHost || 'smtp.gmail.com',
+      smtpPort: Number(stored.smtpPort || env.smtpPort) || 465,
+      smtpUserMasked: env.smtpUser ? env.smtpUser.replace(/^(..).*(@.*)$/, '$1***$2') : '',
+      hasSmtpPass: Boolean(stored.smtpPass || process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || process.env.EMAIL_PASS),
+      hasResendKey: Boolean(stored.resendApiKey || process.env.RESEND_API_KEY || process.env.RESEND_KEY || process.env.EMAIL_API_KEY),
+      fromAddress: stored.fromAddress || env.rawFromAddress || '',
+      activeProvider: env.provider,
+      configured: Boolean(env.hasResend || env.hasSmtp)
+    });
+  });
+
+  app.post('/api/admin/email-config', requireAdmin, requireCsrf, (req, res) => {
+    if (req.body?.clear === true) {
+      db.prepare("DELETE FROM settings WHERE key = 'email_provider_config'").run();
+      return res.json({ ok: true, cleared: true });
+    }
+    const prev = readStoredEmailConfig();
+    const mode = ['smtp', 'resend'].includes(String(req.body?.mode || '').toLowerCase())
+      ? String(req.body.mode).toLowerCase()
+      : (prev.mode || 'smtp');
+    const smtpHost = clean(req.body?.smtpHost, 120) || prev.smtpHost || 'smtp.gmail.com';
+    const smtpPort = Number(req.body?.smtpPort) || prev.smtpPort || 465;
+    const smtpUser = req.body?.smtpUser !== undefined ? clean(req.body.smtpUser, 160) : (prev.smtpUser || '');
+    const smtpPassInput = req.body?.smtpPass !== undefined ? String(req.body.smtpPass || '').trim().replace(/\s+/g, '') : '';
+    const resendKeyInput = req.body?.resendApiKey !== undefined ? String(req.body.resendApiKey || '').trim().replace(/^["']+|["']+$/g, '') : '';
+    const fromAddress = req.body?.fromAddress !== undefined ? clean(req.body.fromAddress, 160) : (prev.fromAddress || '');
+
+    if (smtpUser && !isValidEmail(smtpUser)) {
+      return res.status(400).json({ error: 'Please enter a valid Gmail/SMTP sender email address.' });
+    }
+    if (fromAddress && !isValidEmail(fromAddress)) {
+      return res.status(400).json({ error: 'Please enter a valid From email address or leave blank.' });
+    }
+
+    const next = {
+      mode,
+      smtpHost,
+      smtpPort: (smtpPort === 587 || smtpPort === 465) ? smtpPort : 465,
+      smtpUser,
+      smtpPass: smtpPassInput || prev.smtpPass || '',
+      resendApiKey: resendKeyInput || prev.resendApiKey || '',
+      fromAddress
+    };
+
+    db.prepare(`
+      INSERT INTO settings(key, value) VALUES('email_provider_config', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(JSON.stringify(next));
+
+    const env = emailProvider.getEmailEnv(next);
+    return res.json({
+      ok: true,
+      mode: next.mode,
+      activeProvider: env.provider,
+      configured: Boolean(env.hasResend || env.hasSmtp),
+      hasSmtpPass: Boolean(next.smtpPass),
+      hasResendKey: Boolean(next.resendApiKey),
+      smtpUserMasked: env.smtpUser ? env.smtpUser.replace(/^(..).*(@.*)$/, '$1***$2') : ''
+    });
+  });
+
+  app.post('/api/admin/notifications/test-all-emails', requireAdmin, requireCsrf, async (req, res) => {
+    const settings = getNotificationSettings(db);
+    const enabledRows = (settings.emailRecipients || []).filter(r => r.enabled).map(r => r.address);
+    const targets = enabledRows.length
+      ? enabledRows
+      : (settings.adminEmail ? [settings.adminEmail] : []);
+
+    if (!targets.length) {
+      return res.status(400).json({ error: 'No enabled email recipients found. Add your email address first.' });
+    }
+
+    const results = [];
+    for (const recipient of targets) {
+      const content = emailProvider.buildTestEmail(recipient, publicBaseUrl);
+      const enq = notificationEngine.enqueueJob({
+        idempotencyKey: `admin_test_all:${recipient.toLowerCase()}:${Date.now()}:${crypto.randomBytes(2).toString('hex')}`,
+        channel: 'email',
+        recipient,
+        eventType: 'admin_test_email',
+        payload: content,
+        maxAttempts: 1
+      });
+      const retryRes = await notificationEngine.retryJob(enq.jobId, req.session.admin.username);
+      const ok = retryRes.outcome?.status === 'Accepted By Provider';
+      results.push({
+        address: recipient,
+        ok,
+        status: retryRes.outcome?.status || 'Failed',
+        providerMessageId: retryRes.outcome?.messageId || null,
+        errorCode: retryRes.outcome?.errorCode || null,
+        errorMessage: retryRes.outcome?.errorMessage || null
+      });
+    }
+
+    const anyOk = results.some(r => r.ok);
+    const allOk = results.every(r => r.ok);
+    return res.status(anyOk ? 200 : 502).json({ ok: allOk, anyOk, results });
   });
 
   app.post('/api/admin/notifications/test-email', requireAdmin, requireCsrf, async (req, res) => {

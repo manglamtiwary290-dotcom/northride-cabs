@@ -4,8 +4,8 @@
   "description": "Reliable 24x7 taxi service in Chandigarh, Mohali & Panchkula for airport transfers and outstation cabs.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#FAF8F5",
-  "theme_color": "#6D3B5E",
+  "background_color": "#F8FAFC",
+  "theme_color": "#1D4ED8",
   "icons": [
     {
       "src": "/favicon.png",

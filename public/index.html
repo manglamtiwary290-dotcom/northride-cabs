@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#6D3B5E">
+  <meta name="theme-color" content="#1D4ED8">
 
   <!-- SITE BRAND FAVICONS (Displays site logo in Google Search results) -->
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -229,7 +229,7 @@
   <link rel="dns-prefetch" href="https://images.unsplash.com">
   <link rel="dns-prefetch" href="https://www.googletagmanager.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20260419">
+  <link rel="stylesheet" href="/styles.css?v=20260420">
 </head>
 
 <body>
@@ -471,32 +471,14 @@
       </p>
     </section>
 
-    <!-- 3-STEP PREMIUM BOOKING EXPERIENCE -->
-    <section class="booking-wrap wizard-wrap" id="booking">
+    <!-- INSTANT SINGLE-SCREEN BOOKING EXPERIENCE -->
+    <section class="booking-wrap wizard-wrap instant-wrap" id="booking">
       <div class="booking-heading">
         <div>
-          <span class="section-kicker">BOOK IN 3 SIMPLE STEPS</span>
-          <h2>Reserve your <em>ride.</em></h2>
+          <span class="section-kicker">INSTANT 1-STEP BOOKING</span>
+          <h2>Book your <em>ride.</em></h2>
         </div>
-        <span class="secure-note">&#10003; Instant reference &bull; Pending admin confirmation</span>
-      </div>
-
-      <!-- STEP PROGRESS INDICATOR -->
-      <div class="wizard-stepper" role="navigation" aria-label="Booking progress">
-        <button type="button" class="wizard-step active" data-step-nav="1" id="stepperStep1">
-          <span class="step-num">1</span>
-          <span class="step-meta"><small>STEP 1</small><b>Plan Journey</b></span>
-        </button>
-        <div class="step-connector" aria-hidden="true"></div>
-        <button type="button" class="wizard-step" data-step-nav="2" id="stepperStep2" disabled>
-          <span class="step-num">2</span>
-          <span class="step-meta"><small>STEP 2</small><b>Choose Ride</b></span>
-        </button>
-        <div class="step-connector" aria-hidden="true"></div>
-        <button type="button" class="wizard-step" data-step-nav="3" id="stepperStep3" disabled>
-          <span class="step-num">3</span>
-          <span class="step-meta"><small>STEP 3</small><b>Your Details</b></span>
-        </button>
+        <span class="secure-note">&#10003; Quick 30-second booking &bull; Instant reference</span>
       </div>
 
       <datalist id="northrideLocations">
@@ -521,233 +503,156 @@
         <option value="Rishikesh"></option>
       </datalist>
 
-      <form id="bookingForm" class="booking-form wizard-form" novalidate>
+      <form id="bookingForm" class="booking-form instant-booking-form" novalidate>
         <!-- Hidden synced state inputs -->
         <input type="hidden" id="tripType" name="tripType" value="One Way">
         <input type="hidden" id="carCategory" name="carCategory" value="Sedan">
         <input type="hidden" id="selectedCarId" name="selectedCarId" value="">
         <input type="hidden" id="selectedCarName" name="selectedCarName" value="">
 
-        <!-- STEP 1: PLAN YOUR JOURNEY -->
-        <div class="wizard-pane active" id="wizardStep1" data-step="1">
-          <div class="pane-head">
-            <h3>Where would you like to go?</h3>
-            <p>Choose your trip type, locations, and travel schedule.</p>
+        <!-- 1. TRIP TYPE SELECTOR -->
+        <div class="trip-type-pills" role="radiogroup" aria-label="Trip type">
+          <button type="button" class="trip-pill active" data-trip-type="One Way">One Way</button>
+          <button type="button" class="trip-pill" data-trip-type="Round Trip">Round Trip</button>
+          <button type="button" class="trip-pill" data-trip-type="Local Rental">Local Rental</button>
+          <button type="button" class="trip-pill" data-trip-type="Airport Transfer">Airport Transfer</button>
+          <button type="button" class="trip-pill" data-trip-type="Outstation">Outstation</button>
+        </div>
+
+        <!-- 2. LOCATIONS -->
+        <div class="route-swap-grid">
+          <div class="field">
+            <label for="pickup">PICKUP LOCATION *</label>
+            <input id="pickup" name="pickup" list="northrideLocations" placeholder="City, airport or sector" value="Chandigarh" required maxlength="180">
+            <small class="field-error" id="errPickup"></small>
           </div>
 
-          <div class="trip-type-pills" role="radiogroup" aria-label="Trip type">
-            <button type="button" class="trip-pill active" data-trip-type="One Way">One Way</button>
-            <button type="button" class="trip-pill" data-trip-type="Round Trip">Round Trip</button>
-            <button type="button" class="trip-pill" data-trip-type="Local Rental">Local Rental</button>
-            <button type="button" class="trip-pill" data-trip-type="Airport Transfer">Airport Transfer</button>
-            <button type="button" class="trip-pill" data-trip-type="Outstation">Outstation</button>
-          </div>
+          <button type="button" class="swap-locations-btn" id="swapLocationsBtn" title="Swap pickup and drop locations" aria-label="Swap pickup and drop locations">&#8646;</button>
 
-          <div class="quick-routes-wrap">
-            <span class="quick-routes-label">Popular Routes (1-Tap Fill)</span>
-            <div class="quick-route-chips">
-              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Delhi" data-fare-key="chandigarh_delhi">
-                <span class="rc-route">Chandigarh &rarr; Delhi</span>
-                <span class="rc-meta"><strong class="rc-price">₹3,199</strong><small>One Way &nearr;</small></span>
-              </button>
-              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Delhi IGI Airport T3">
-                <span class="rc-route">Chandigarh &rarr; Delhi Airport</span>
-                <span class="rc-meta"><strong class="rc-price">Airport Drop</strong><small>24x7 &nearr;</small></span>
-              </button>
-              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Noida" data-fare-key="chandigarh_noida">
-                <span class="rc-route">Chandigarh &rarr; Noida</span>
-                <span class="rc-meta"><strong class="rc-price">₹3,799</strong><small>One Way &nearr;</small></span>
-              </button>
-              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Gurugram" data-fare-key="chandigarh_gurugram">
-                <span class="rc-route">Chandigarh &rarr; Gurugram</span>
-                <span class="rc-meta"><strong class="rc-price">₹3,799</strong><small>One Way &nearr;</small></span>
-              </button>
-              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Amritsar" data-fare-key="chandigarh_amritsar">
-                <span class="rc-route">Chandigarh &rarr; Amritsar</span>
-                <span class="rc-meta"><strong class="rc-price">₹3,199</strong><small>One Way &nearr;</small></span>
-              </button>
-              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Shimla">
-                <span class="rc-route">Chandigarh &rarr; Shimla</span>
-                <span class="rc-meta"><strong class="rc-price">Hill Outstation</strong><small>AC Cab &nearr;</small></span>
-              </button>
-            </div>
-          </div>
-
-          <div class="route-swap-grid">
-            <div class="field">
-              <label for="pickup">PICKUP LOCATION</label>
-              <input id="pickup" name="pickup" list="northrideLocations" placeholder="City, airport or sector" value="Chandigarh" required maxlength="180">
-              <small class="field-error" id="errPickup"></small>
-            </div>
-
-            <button type="button" class="swap-locations-btn" id="swapLocationsBtn" title="Swap pickup and drop locations" aria-label="Swap pickup and drop locations">&#8646;</button>
-
-            <div class="field">
-              <label for="dropoff">DROP LOCATION</label>
-              <input id="dropoff" name="dropoff" list="northrideLocations" placeholder="Where are you going?" required maxlength="180">
-              <small class="field-error" id="errDropoff"></small>
-            </div>
-          </div>
-
-          <div class="wizard-grid-3">
-            <div class="field">
-              <label for="pickupDate">JOURNEY DATE</label>
-              <input id="pickupDate" name="pickupDate" type="date" required>
-              <small class="field-error" id="errPickupDate"></small>
-            </div>
-
-            <div class="field" id="returnDateWrap" hidden>
-              <label for="returnDate">RETURN DATE</label>
-              <input id="returnDate" name="returnDate" type="date">
-              <small class="field-error" id="errReturnDate"></small>
-            </div>
-
-            <div class="field">
-              <label for="pickupTime">PICKUP TIME</label>
-              <input id="pickupTime" name="pickupTime" type="time" required>
-              <small class="field-error" id="errPickupTime"></small>
-            </div>
-          </div>
-
-          <div id="step1FarePreview" class="step1-fare-preview" hidden></div>
-
-          <div class="wizard-nav">
-            <span class="wizard-hint">Step 1 of 3 &bull; Takes under 60 seconds</span>
-            <button type="button" class="btn btn-forest" id="step1NextBtn">Continue &rarr;</button>
+          <div class="field">
+            <label for="dropoff">DROP LOCATION <span id="dropoffReqLabel">*</span></label>
+            <input id="dropoff" name="dropoff" list="northrideLocations" placeholder="Where are you going?" required maxlength="180">
+            <small class="field-error" id="errDropoff"></small>
           </div>
         </div>
 
-        <!-- STEP 2: CHOOSE YOUR RIDE -->
-        <div class="wizard-pane" id="wizardStep2" data-step="2" hidden>
-          <div class="pane-head">
-            <h3>Choose a comfortable ride.</h3>
-            <p>Select from our actual available fleet with transparent indicative pricing.</p>
+        <!-- 3. DATE & TIME -->
+        <div class="wizard-grid-3">
+          <div class="field">
+            <label for="pickupDate">JOURNEY DATE *</label>
+            <input id="pickupDate" name="pickupDate" type="date" required>
+            <small class="field-error" id="errPickupDate"></small>
           </div>
 
-          <div id="wizardFleetGrid" class="wizard-fleet-grid">
-            <div class="loading-card">Loading available vehicles&hellip;</div>
+          <div class="field" id="returnDateWrap" hidden>
+            <label for="returnDate">RETURN DATE *</label>
+            <input id="returnDate" name="returnDate" type="date">
+            <small class="field-error" id="errReturnDate"></small>
           </div>
-          <small class="field-error" id="errVehicle"></small>
 
-          <!-- TRANSPARENT PRICE BREAKDOWN -->
-          <div class="fare-estimate-box wizard-breakdown" id="fareEstimateBox" aria-live="polite">
-            <div class="fare-estimate-head">
-              <div>
-                <span class="fare-est-kicker">PRICE BREAKDOWN &bull; INDICATIVE ESTIMATE</span>
-                <strong id="fareEstimateValue">Select a vehicle above</strong>
+          <div class="field">
+            <label for="pickupTime">PICKUP TIME *</label>
+            <input id="pickupTime" name="pickupTime" type="time" required>
+            <small class="field-error" id="errPickupTime"></small>
+          </div>
+        </div>
+
+        <!-- 4. COMPACT 1-TAP CAB SELECTOR -->
+        <div class="instant-cab-section">
+          <span class="instant-sub-label">SELECT YOUR CAB</span>
+          <div id="instantFleetStrip" class="instant-fleet-strip">
+            <div class="loading-card" style="padding:14px">Loading available cabs&hellip;</div>
+          </div>
+        </div>
+
+        <!-- LIVE FARE BAR -->
+        <div class="fare-estimate-box instant-fare-bar" id="fareEstimateBox" aria-live="polite">
+          <div class="fare-estimate-head">
+            <div>
+              <span class="fare-est-kicker">LIVE INDICATIVE FARE</span>
+              <strong id="fareEstimateValue">Enter drop location to see instant fare</strong>
+            </div>
+            <a href="/fare-policy" target="_blank" rel="noopener" class="fare-policy-link">Fare Policy &rarr;</a>
+          </div>
+          <p id="fareEstimateMeta" class="fare-est-meta">Tolls, parking &amp; state taxes extra at actuals. Final fare confirmed before dispatch.</p>
+        </div>
+
+        <!-- 5. ESSENTIAL CUSTOMER DETAILS -->
+        <div class="wizard-grid-2 instant-details-grid">
+          <div class="field">
+            <label for="name">FULL NAME *</label>
+            <input id="name" name="name" autocomplete="name" placeholder="Enter your full name" required maxlength="100">
+            <small class="field-error" id="errName"></small>
+          </div>
+
+          <div class="field">
+            <label for="phone">MOBILE NUMBER *</label>
+            <input id="phone" name="phone" type="tel" autocomplete="tel" placeholder="+91 98765 43210" required maxlength="25">
+            <small class="field-error" id="errPhone"></small>
+          </div>
+
+          <div class="field">
+            <label for="passengerCount">PASSENGERS *</label>
+            <select id="passengerCount" name="passengerCount" required>
+              <option value="1">1 Passenger</option>
+              <option value="2" selected>2 Passengers</option>
+              <option value="3">3 Passengers</option>
+              <option value="4">4 Passengers</option>
+            </select>
+            <small id="passengerHint" class="field-hint">Max 4 for Sedan</small>
+            <small class="field-error" id="errPassengers"></small>
+          </div>
+
+          <div class="field">
+            <label for="paymentMethod">PAYMENT PREFERENCE *</label>
+            <select id="paymentMethod" name="paymentMethod" required>
+              <option value="Cash">Cash</option>
+            </select>
+            <small id="paymentHint" class="field-hint"></small>
+          </div>
+        </div>
+
+        <!-- OPTIONAL DETAILS DRAWER (Keeps form ultra-clean!) -->
+        <details class="optional-details-drawer">
+          <summary>+ Optional: Add Email, Contact Preference or Pickup Instructions</summary>
+          <div class="optional-drawer-body">
+            <div class="wizard-grid-2">
+              <div class="field">
+                <label for="email">EMAIL ADDRESS <span>(OPTIONAL)</span></label>
+                <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" maxlength="160">
+                <small class="field-error" id="errEmail"></small>
               </div>
-              <a href="/fare-policy" target="_blank" rel="noopener" class="fare-policy-link">Fare Policy &rarr;</a>
+              <div class="field">
+                <label for="preferredContactMethod">PREFERRED CONTACT</label>
+                <select id="preferredContactMethod" name="preferredContactMethod">
+                  <option value="WhatsApp" selected>WhatsApp</option>
+                  <option value="Phone Call">Phone Call</option>
+                  <option value="Email">Email</option>
+                </select>
+              </div>
             </div>
-            <div class="breakdown-rows" id="fareBreakdownRows">
-              <div><span>Estimated Distance</span><b id="bdDistance">—</b></div>
-              <div><span>Base / Starting Fare</span><b id="bdBaseFare">—</b></div>
-              <div><span>Per-km Condition</span><b id="bdPerKm">Per category rate beyond allowance</b></div>
-              <div><span>Toll &amp; Parking</span><b>Extra at actuals (FASTag / receipt)</b></div>
-              <div><span>Driver Allowance</span><b>Night (10 PM–6 AM) / multi-day extra</b></div>
-              <div><span>Other Charges</span><b>State tax &amp; waiting (&gt;45m) if applicable</b></div>
+            <div class="field" style="margin-top:12px">
+              <label for="notes">SPECIAL NOTES <span>(OPTIONAL)</span></label>
+              <textarea id="notes" name="notes" rows="2" placeholder="Flight number, extra luggage or pickup landmark" maxlength="1200"></textarea>
             </div>
-            <p id="fareEstimateMeta" class="fare-est-meta">Final fare is confirmed by NorthRide Cabs before dispatch.</p>
           </div>
+        </details>
 
-          <div class="wizard-nav">
-            <button type="button" class="btn btn-outline-forest" id="step2BackBtn">&larr; Back</button>
-            <button type="button" class="btn btn-forest" id="step2NextBtn">Continue &rarr;</button>
-          </div>
+        <!-- CONSENT & INSTANT SUBMIT -->
+        <div class="consent-box">
+          <label class="consent-check" for="whatsappOptIn">
+            <input id="whatsappOptIn" name="whatsappOptIn" type="checkbox" checked>
+            <span>Send my booking status &amp; ride confirmation on WhatsApp.</span>
+          </label>
+          <p class="legal-inline">By booking, you agree to our <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a>, <a href="/terms" target="_blank" rel="noopener">Terms</a> &amp; <a href="/cancellation-policy" target="_blank" rel="noopener">Cancellation Policy</a>.</p>
+          <small class="field-error" id="errConsent"></small>
         </div>
 
-        <!-- STEP 3: YOUR DETAILS & CONFIRM REQUEST -->
-        <div class="wizard-pane" id="wizardStep3" data-step="3" hidden>
-          <div class="pane-head">
-            <h3>Almost there! Complete your booking.</h3>
-            <p>Review your trip summary and enter your contact details.</p>
-          </div>
+        <div id="bookingMessage" class="message" role="status" aria-live="polite"></div>
 
-          <!-- COMPLETE TRIP SUMMARY CARD -->
-          <div class="trip-summary-card" id="tripSummaryCard">
-            <div class="summary-item"><span>Trip Type</span><b id="sumTripType">—</b></div>
-            <div class="summary-item"><span>Route</span><b id="sumRoute">—</b></div>
-            <div class="summary-item"><span>Schedule</span><b id="sumSchedule">—</b></div>
-            <div class="summary-item"><span>Selected Vehicle</span><b id="sumVehicle">—</b></div>
-            <div class="summary-item"><span>Estimated Fare</span><b id="sumFare">—</b></div>
-            <div class="summary-links">
-              <button type="button" class="link-mini" data-jump-step="1">Change route</button>
-              <button type="button" class="link-mini" data-jump-step="2">Change vehicle</button>
-            </div>
-          </div>
-
-          <div class="wizard-grid-2">
-            <div class="field">
-              <label for="name">FULL NAME *</label>
-              <input id="name" name="name" autocomplete="name" placeholder="Enter your full name" required maxlength="100">
-              <small class="field-error" id="errName"></small>
-            </div>
-
-            <div class="field">
-              <label for="phone">MOBILE NUMBER *</label>
-              <input id="phone" name="phone" type="tel" autocomplete="tel" placeholder="+91 98765 43210" required maxlength="25">
-              <small class="field-hint">10-digit Indian mobile or +country code</small>
-              <small class="field-error" id="errPhone"></small>
-            </div>
-
-            <div class="field">
-              <label for="email">EMAIL ADDRESS <span>(OPTIONAL)</span></label>
-              <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" maxlength="160">
-              <small class="field-error" id="errEmail"></small>
-            </div>
-
-            <div class="field">
-              <label for="passengerCount">PASSENGERS *</label>
-              <select id="passengerCount" name="passengerCount" required>
-                <option value="1">1 Passenger</option>
-                <option value="2">2 Passengers</option>
-                <option value="3">3 Passengers</option>
-                <option value="4" selected>4 Passengers</option>
-              </select>
-              <small id="passengerHint" class="field-hint">Max 4 for Sedan</small>
-              <small class="field-error" id="errPassengers"></small>
-            </div>
-
-            <div class="field">
-              <label for="paymentMethod">PAYMENT PREFERENCE *</label>
-              <select id="paymentMethod" name="paymentMethod" required>
-                <option value="">Choose payment method</option>
-              </select>
-              <small id="paymentHint" class="field-hint"></small>
-            </div>
-
-            <div class="field">
-              <label for="preferredContactMethod">PREFERRED CONTACT METHOD</label>
-              <select id="preferredContactMethod" name="preferredContactMethod">
-                <option value="WhatsApp" selected>WhatsApp</option>
-                <option value="Phone Call">Phone Call</option>
-                <option value="Email">Email</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="field" style="margin-top:16px">
-            <label for="notes">ADDITIONAL INSTRUCTIONS <span>(OPTIONAL)</span></label>
-            <textarea id="notes" name="notes" rows="2" placeholder="Flight number, extra luggage, pickup landmark or special request" maxlength="1200"></textarea>
-          </div>
-
-          <div class="consent-box">
-            <label class="consent-check" for="whatsappOptIn">
-              <input id="whatsappOptIn" name="whatsappOptIn" type="checkbox" checked>
-              <span>I agree to receive booking status &amp; ride confirmation updates on WhatsApp from NorthRide Cabs.</span>
-            </label>
-            <p class="legal-inline">By submitting, you agree to our <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a>, <a href="/terms" target="_blank" rel="noopener">Terms &amp; Conditions</a> &amp; <a href="/cancellation-policy" target="_blank" rel="noopener">Cancellation Policy</a>.</p>
-            <small class="field-error" id="errConsent"></small>
-          </div>
-
-          <div id="bookingMessage" class="message" role="status" aria-live="polite"></div>
-
-          <div class="wizard-nav wizard-nav-final">
-            <button type="button" class="btn btn-outline-forest" id="step3BackBtn">&larr; Back</button>
-            <div class="final-actions">
-              <a class="btn btn-outline-forest" href="tel:+919872347745">&#9742; Call NorthRide Cabs</a>
-              <button class="btn btn-forest" type="submit" id="submitBooking">Confirm Booking Request</button>
-            </div>
-          </div>
+        <div class="instant-submit-row">
+          <a class="btn btn-outline-forest" href="tel:+919872347745">&#9742; Call +91 98723 47745</a>
+          <button class="btn btn-forest instant-submit-btn" type="submit" id="submitBooking">Book Ride Now &rarr;</button>
         </div>
       </form>
 
@@ -1105,9 +1010,9 @@
         <div class="founder-meta">
           <span>&#10003; Chandigarh Service Hub</span> &bull; <span>24/7 Verified Support</span>
         </div>
-        <div class="developer-credit" style="margin-top: 14px; padding-top: 12px; border-top: 1px dashed #E6E1DA; font-size: 12.5px; color: #524B4F; display: flex; align-items: center; gap: 8px;">
+        <div class="developer-credit" style="margin-top: 14px; padding-top: 12px; border-top: 1px dashed #E2E8F0; font-size: 12.5px; color: #475569; display: flex; align-items: center; gap: 8px;">
           <span>💻</span>
-          <span>Website Designed &amp; Developed by <b style="color: #1F1A1E;">Mangalam Tiwary</b></span>
+          <span>Website Designed &amp; Developed by <b style="color: #0F172A;">Mangalam Tiwary</b></span>
         </div>
       </div>
     </div>
@@ -1128,7 +1033,7 @@
     </div>
   </footer>
 
-  <script src="/app.js?v=20260419" defer></script>
+  <script src="/app.js?v=20260420" defer></script>
 </body>
 </html>
 

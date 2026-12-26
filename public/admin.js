@@ -218,6 +218,7 @@ function switchTab(tabName) {
   if (tabName === 'settings') {
     loadNotificationSettings();
     loadNotificationRecipients();
+    loadEmailSenderConfig();
     loadSiteSettings();
   }
 }
@@ -556,7 +557,7 @@ function renderBookingsPage() {
   if ($('#nextPageBtn')) $('#nextPageBtn').disabled = bookingPage >= totalPages;
 
   if (!pageItems.length) {
-    container.innerHTML = '<p style="padding:20px;color:#524B4F">No matching bookings found.</p>';
+    container.innerHTML = '<p style="padding:20px;color:#475569">No matching bookings found.</p>';
     return;
   }
 
@@ -590,13 +591,13 @@ function renderBookingsPage() {
         return `
         <tr>
           <td>
-            <b style="font-family:monospace;color:#6D3B5E">${esc(b.reference)}</b><br>
-            <small style="color:#524B4F">${esc(fmtDateTime(b.created_at))}</small>
+            <b style="font-family:monospace;color:#1D4ED8">${esc(b.reference)}</b><br>
+            <small style="color:#475569">${esc(fmtDateTime(b.created_at))}</small>
           </td>
           <td>
             <b>${esc(b.name)}</b><br>
-            <a href="tel:${esc(b.phone)}" style="color:#6D3B5E;font-weight:700">${esc(b.phone)}</a>
-            ${b.whatsapp_opt_in ? '<br><small style="color:#6D3B5E;font-weight:600">&#10003; WA Opt-in</small>' : ''}
+            <a href="tel:${esc(b.phone)}" style="color:#1D4ED8;font-weight:700">${esc(b.phone)}</a>
+            ${b.whatsapp_opt_in ? '<br><small style="color:#1D4ED8;font-weight:600">&#10003; WA Opt-in</small>' : ''}
           </td>
           <td>
             <span class="trip-mini-tag">${esc(b.trip_type)}</span><br>
@@ -605,8 +606,8 @@ function renderBookingsPage() {
           </td>
           <td>
             <b>${esc(vehLabel)}</b> <small>(${esc(b.passenger_count || 1)} pax)</small><br>
-            <small style="color:#1F1A1E;font-weight:700">${fareTag}: ${esc(fareLabel)}</small><br>
-            <small style="color:#524B4F">${esc(b.payment_method)}</small>
+            <small style="color:#0F172A;font-weight:700">${fareTag}: ${esc(fareLabel)}</small><br>
+            <small style="color:#475569">${esc(b.payment_method)}</small>
           </td>
           <td>
             <span class="status ${esc(b.status)}">${esc(b.status)}</span><br>
@@ -741,8 +742,8 @@ async function openBookingDetails(id) {
         <div>
           <h4>Trip &amp; Customer Info</h4>
           <p><b>Customer:</b> ${esc(b.name)} (${esc(b.user_id)})<br>
-             <b>Mobile:</b> <a href="tel:${esc(b.phone)}" style="color:#6D3B5E">${esc(b.phone)}</a>
-             ${wa ? ` &bull; <a href="https://wa.me/${wa}" target="_blank" rel="noopener" style="color:#6D3B5E">WhatsApp</a>` : ''}<br>
+             <b>Mobile:</b> <a href="tel:${esc(b.phone)}" style="color:#1D4ED8">${esc(b.phone)}</a>
+             ${wa ? ` &bull; <a href="https://wa.me/${wa}" target="_blank" rel="noopener" style="color:#1D4ED8">WhatsApp</a>` : ''}<br>
              <b>Email:</b> ${esc(b.customer_email || 'Not provided')}<br>
              <b>Preferred Contact:</b> ${esc(b.preferred_contact || 'WhatsApp')} &bull; WA Opt-in: ${b.whatsapp_opt_in ? 'Yes' : 'No'}<br>
              <b>Route:</b> ${esc(b.pickup)} &rarr; ${esc(b.dropoff)}<br>
@@ -758,7 +759,7 @@ async function openBookingDetails(id) {
              <b>Confirmed Fare:</b> ${b.confirmed_fare != null ? '₹' + Number(b.confirmed_fare).toLocaleString('en-IN') : '—'}<br>
              <b>Distance:</b> ${b.estimated_distance_km ? `~${esc(b.estimated_distance_km)} km` : 'TBD'}</p>
           <h4 style="margin-top:14px">Internal Admin Notes</h4>
-          <textarea id="modalInternalNotes" rows="3" style="width:100%;padding:8px;border:1px solid #E6E1DA;border-radius:8px">${esc(b.internal_notes || '')}</textarea>
+          <textarea id="modalInternalNotes" rows="3" style="width:100%;padding:8px;border:1px solid #E2E8F0;border-radius:8px">${esc(b.internal_notes || '')}</textarea>
           <div class="admin-actions" style="margin-top:8px">
             <button type="button" id="saveInternalNotesBtn" class="small-btn">Save Notes</button>
             <button type="button" id="deleteBookingFromModalBtn" class="small-btn danger">Delete Record</button>
@@ -766,7 +767,7 @@ async function openBookingDetails(id) {
         </div>
       </div>
 
-      <hr style="border:0;border-top:1px solid #E6E1DA;margin:16px 0">
+      <hr style="border:0;border-top:1px solid #E2E8F0;margin:16px 0">
       <h4>Status History</h4>
       <div class="history-list">
         ${(d.statusHistory || []).map(h => `
@@ -775,10 +776,10 @@ async function openBookingDetails(id) {
             <span>by ${esc(h.changed_by)} &bull; ${esc(fmtDateTime(h.created_at))}</span>
             ${h.reason ? `<small>${esc(h.reason)}</small>` : ''}
           </div>
-        `).join('') || '<p style="color:#524B4F">No history recorded yet.</p>'}
+        `).join('') || '<p style="color:#475569">No history recorded yet.</p>'}
       </div>
 
-      <hr style="border:0;border-top:1px solid #E6E1DA;margin:16px 0">
+      <hr style="border:0;border-top:1px solid #E2E8F0;margin:16px 0">
       <h4>Notification Delivery History</h4>
       <div class="history-list">
         ${(d.notifications || []).map(n => `
@@ -788,7 +789,7 @@ async function openBookingDetails(id) {
             ${n.last_error_message ? `<small style="color:#991B1B">${esc(n.last_error_code || '')}: ${esc(n.last_error_message)}</small>` : ''}
             ${!['Delivered', 'Read'].includes(n.status) ? `<button type="button" class="small-btn secondary" style="padding:3px 8px;font-size:11px;margin-top:4px;width:fit-content" data-modal-retry="${n.id}">Retry</button>` : ''}
           </div>
-        `).join('') || '<p style="color:#524B4F">No notification jobs for this booking.</p>'}
+        `).join('') || '<p style="color:#475569">No notification jobs for this booking.</p>'}
       </div>
     `;
 
@@ -916,7 +917,7 @@ async function loadNotifications() {
 
     const jobs = d.jobs || [];
     if (!jobs.length) {
-      container.innerHTML = '<p style="padding:20px;color:#524B4F">No notification jobs found.</p>';
+      container.innerHTML = '<p style="padding:20px;color:#475569">No notification jobs found.</p>';
       return;
     }
 
@@ -925,7 +926,7 @@ async function loadNotifications() {
       <tbody>
         ${jobs.map(j => `
           <tr>
-            <td><b style="font-family:monospace">${esc(j.booking_reference || 'Test')}</b><br><small style="color:#524B4F">${esc(j.event_type)}</small></td>
+            <td><b style="font-family:monospace">${esc(j.booking_reference || 'Test')}</b><br><small style="color:#475569">${esc(j.event_type)}</small></td>
             <td><span class="channel-badge ${esc(j.channel)}">${esc(j.channel.toUpperCase())}</span></td>
             <td><span style="font-family:monospace;font-size:12px">${esc(j.recipient_masked)}</span></td>
             <td><span class="notif-status-pill ${esc(j.status.toLowerCase().replace(/\s+/g, '-'))}">${esc(j.status)}</span></td>
@@ -933,7 +934,7 @@ async function loadNotifications() {
             <td style="max-width:250px;overflow-wrap:break-word">
               ${j.last_error_message ? `<small style="color:#991B1B"><b>${esc(j.last_error_code || 'ERROR')}:</b> ${esc(j.last_error_message)}</small>` : (j.provider_message_id ? `<small style="font-family:monospace">ID: ${esc(String(j.provider_message_id).slice(0, 20))}</small>` : '—')}
             </td>
-            <td>${['Delivered', 'Read'].includes(j.status) ? '<small style="color:#6D3B5E;font-weight:700">✓ Done</small>' : `<button class="small-btn secondary" data-retry-notif="${j.id}">Retry</button>`}</td>
+            <td>${['Delivered', 'Read'].includes(j.status) ? '<small style="color:#1D4ED8;font-weight:700">✓ Done</small>' : `<button class="small-btn secondary" data-retry-notif="${j.id}">Retry</button>`}</td>
           </tr>
         `).join('')}
       </tbody>
@@ -973,7 +974,7 @@ function renderRecipientTable(containerId, list, channel) {
   const el = document.getElementById(containerId);
   if (!el) return;
   if (!list.length) {
-    el.innerHTML = `<p style="padding:12px;color:#524B4F;font-size:13px">No ${channel} recipients configured yet. Add one above.</p>`;
+    el.innerHTML = `<p style="padding:12px;color:#475569;font-size:13px">No ${channel} recipients configured yet. Add one above.</p>`;
     return;
   }
 
@@ -1195,12 +1196,12 @@ $('#testConnectionBtn')?.addEventListener('click', async () => {
 function renderUsers(list) {
   const container = $('#userTable');
   if ($('#userCountBadge')) $('#userCountBadge').textContent = `${list.length} of ${allUsers.length} customer(s)`;
-  if (!list.length) { container.innerHTML = '<p style="padding:20px;color:#524B4F">No matching customer profiles.</p>'; return; }
+  if (!list.length) { container.innerHTML = '<p style="padding:20px;color:#475569">No matching customer profiles.</p>'; return; }
   container.innerHTML = `<table><thead><tr><th>CUSTOMER ID</th><th>NAME</th><th>MOBILE</th><th>TOTAL RIDES</th><th>FIRST BOOKED</th><th>ACTION</th></tr></thead><tbody>
     ${list.map(u => `<tr>
-      <td><b style="font-family:monospace;background:#F6EFF4;padding:3px 8px;border-radius:4px">${esc(u.id)}</b></td>
+      <td><b style="font-family:monospace;background:#EFF6FF;padding:3px 8px;border-radius:4px">${esc(u.id)}</b></td>
       <td><b>${esc(u.name)}</b></td>
-      <td><a href="tel:${esc(u.phone)}" style="color:#6D3B5E;font-weight:700">${esc(u.phone)}</a></td>
+      <td><a href="tel:${esc(u.phone)}" style="color:#1D4ED8;font-weight:700">${esc(u.phone)}</a></td>
       <td>${u.rides} ride${u.rides === 1 ? '' : 's'}</td>
       <td><small>${esc(new Date(u.created_at).toLocaleDateString('en-IN'))}</small></td>
       <td><button class="small-btn secondary" data-filter-customer="${esc(u.id)}">View Rides &rarr;</button></td>
@@ -1230,7 +1231,7 @@ function renderReviews(list) {
     const avg = active.length ? (active.reduce((s, r) => s + r.rating, 0) / active.length).toFixed(1) : '5.0';
     $('#reviewStatBadge').textContent = `★ ${avg} / 5 (${active.length} active of ${allReviews.length})`;
   }
-  if (!list.length) { container.innerHTML = '<p style="padding:20px;color:#524B4F">No reviews yet.</p>'; return; }
+  if (!list.length) { container.innerHTML = '<p style="padding:20px;color:#475569">No reviews yet.</p>'; return; }
   container.innerHTML = `<table><thead><tr><th>CUSTOMER</th><th>RATING</th><th>MESSAGE</th><th>DATE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>
     ${list.map(r => `<tr>
       <td><b>${esc(r.name)}</b></td>
@@ -1325,7 +1326,7 @@ async function loadPayments() {
         <div class="item-copy"><b>${esc(p.name)} ${p.active ? '' : '<small style="color:#991B1B">(Hidden)</small>'}</b><small>${esc(p.details || 'No instructions')}</small></div>
         <button class="small-btn secondary" data-edit-payment="${p.id}">Edit</button>
         <button class="small-btn danger" data-delete-payment="${p.id}">Delete</button>
-      </div>`).join('') || '<p style="color:#524B4F">No payment options yet.</p>';
+      </div>`).join('') || '<p style="color:#475569">No payment options yet.</p>';
     $$('[data-edit-payment]').forEach(b => {
       b.onclick = () => {
         const p = list.find(x => x.id === Number(b.dataset.editPayment));
@@ -1373,8 +1374,101 @@ $('#passwordForm')?.addEventListener('submit', async e => {
   try { await api('/api/admin/password', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))) }); e.currentTarget.reset(); notice('Password updated.'); } catch (err) { notice(err.message, true); }
 });
 
+async function loadEmailSenderConfig() {
+  const statusEl = $('#emailSenderStatusText');
+  try {
+    const d = await api('/api/admin/email-config');
+    const modeSel = $('#emailModeSelect');
+    if (modeSel) {
+      modeSel.value = d.mode === 'resend' ? 'resend' : 'smtp';
+      syncEmailSenderFields();
+    }
+    if ($('#resendFromInput')) $('#resendFromInput').value = d.fromAddress || '';
+    if (statusEl) {
+      if (!d.configured) {
+        statusEl.textContent = 'Not configured yet (add Gmail App Password or Resend key below)';
+        statusEl.style.color = '#B91C1C';
+      } else if (d.activeProvider === 'smtp') {
+        statusEl.textContent = `SMTP Active (${d.smtpUserMasked || 'configured'}, password saved)`;
+        statusEl.style.color = '#047857';
+      } else {
+        statusEl.textContent = `Resend API Active (${d.fromAddress || 'onboarding@resend.dev'})`;
+        statusEl.style.color = '#1D4ED8';
+      }
+    }
+  } catch (e) {
+    if (statusEl) statusEl.textContent = 'Could not load sender status';
+  }
+}
+
+function syncEmailSenderFields() {
+  const mode = $('#emailModeSelect')?.value || 'smtp';
+  const isSmtp = mode === 'smtp';
+  if ($('#smtpUserWrap')) $('#smtpUserWrap').hidden = !isSmtp;
+  if ($('#smtpPassWrap')) $('#smtpPassWrap').hidden = !isSmtp;
+  if ($('#resendKeyWrap')) $('#resendKeyWrap').hidden = isSmtp;
+  if ($('#resendFromWrap')) $('#resendFromWrap').hidden = isSmtp;
+}
+
+$('#emailModeSelect')?.addEventListener('change', syncEmailSenderFields);
+
+$('#emailSenderConfigForm')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.currentTarget;
+  const resEl = $('#emailSenderResult');
+  try {
+    const payload = {
+      mode: f.elements.mode.value,
+      smtpUser: f.elements.smtpUser.value.trim(),
+      smtpPass: f.elements.smtpPass.value,
+      resendApiKey: f.elements.resendApiKey.value,
+      fromAddress: f.elements.fromAddress.value.trim()
+    };
+    const r = await api('/api/admin/email-config', { method: 'POST', body: JSON.stringify(payload) });
+    f.elements.smtpPass.value = '';
+    f.elements.resendApiKey.value = '';
+    if (resEl) {
+      resEl.hidden = false;
+      resEl.className = 'admin-notice';
+      resEl.textContent = `Email sender saved (Active: ${r.activeProvider.toUpperCase()}). Now click "Send Live Test to All Enabled Emails".`;
+    }
+    loadEmailSenderConfig();
+    loadNotificationSettings();
+  } catch (err) {
+    if (resEl) {
+      resEl.hidden = false;
+      resEl.className = 'admin-notice error';
+      resEl.textContent = 'Could not save email sender: ' + err.message;
+    }
+  }
+});
+
+$('#testAllEmailsBtn')?.addEventListener('click', async () => {
+  const resEl = $('#emailSenderResult');
+  if (resEl) {
+    resEl.hidden = false;
+    resEl.className = 'admin-notice';
+    resEl.textContent = 'Sending live test email to all enabled recipient(s)…';
+  }
+  try {
+    const r = await api('/api/admin/notifications/test-all-emails', { method: 'POST', body: '{}' });
+    const summary = (r.results || []).map(x => `${x.address}: ${x.ok ? '✓ Sent (' + x.status + ')' : '✗ ' + (x.errorMessage || x.errorCode)}`).join(' | ');
+    if (resEl) {
+      resEl.className = 'admin-notice' + (r.allOk ? '' : ' error');
+      resEl.textContent = summary || 'Done.';
+    }
+    loadNotificationRecipients();
+    loadNotifications();
+  } catch (err) {
+    if (resEl) {
+      resEl.className = 'admin-notice error';
+      resEl.textContent = 'Test failed: ' + err.message;
+    }
+  }
+});
+
 async function refreshAll() {
-  await Promise.all([loadBookings(), loadMetrics(), loadNotifications(), loadUsers(), loadReviews(), loadCars(), loadPayments(), loadFarePrices(), loadNotificationSettings(), loadNotificationRecipients(), loadSiteSettings(), refreshPushStatus()]);
+  await Promise.all([loadBookings(), loadMetrics(), loadNotifications(), loadUsers(), loadReviews(), loadCars(), loadPayments(), loadFarePrices(), loadNotificationSettings(), loadNotificationRecipients(), loadEmailSenderConfig(), loadSiteSettings(), refreshPushStatus()]);
 }
 
 setInterval(() => { if (!$('#dashboard').hidden) loadBookings(); }, 6000);

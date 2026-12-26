@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#6D3B5E">
+  <meta name="theme-color" content="#1D4ED8">
   <title>Admin Operations &amp; Booking Management | NorthRide Cabs MT</title>
   <meta name="robots" content="noindex, nofollow">
   <meta name="description" content="Secure internal administration desk for NorthRide Cabs MT.">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="shortcut icon" href="/favicon.ico">
-  <link rel="stylesheet" href="/styles.css?v=20260419">
+  <link rel="stylesheet" href="/styles.css?v=20260420">
 </head>
 <body class="admin-body enterprise-admin">
   <!-- LOGIN PANEL -->
@@ -39,7 +39,7 @@
         <button class="small-btn" type="submit" id="loginSubmitBtn">Sign in securely &rarr;</button>
         <div id="loginMsg" class="admin-notice" hidden></div>
       </form>
-      <p style="margin:18px 0 0;font-size:12px"><a href="/" style="color:#6D3B5E;font-weight:700;text-decoration:none">&larr; Back to live website</a></p>
+      <p style="margin:18px 0 0;font-size:12px"><a href="/" style="color:#1D4ED8;font-weight:700;text-decoration:none">&larr; Back to live website</a></p>
     </div>
   </section>
 
@@ -337,6 +337,45 @@
           <div id="testNotifResult" class="admin-notice" hidden style="margin-top:12px"></div>
         </div>
 
+        <!-- EMAIL SENDER SETUP (Gmail App Password or Resend API Key) -->
+        <div class="recipient-section">
+          <h3>&#9993; Email Sender Setup (Delivers Booking Alerts to Your Email)</h3>
+          <p style="margin:0 0 10px;font-size:12.5px;color:#475569">
+            Active sender: <b id="emailSenderStatusText">Checking…</b><br>
+            <small>Tip: Gmail + 16-character Google App Password delivers to <b>ANY</b> email address instantly without DNS setup. Free Resend keys without a verified domain only deliver to the Resend signup email.</small>
+          </p>
+          <form id="emailSenderConfigForm" class="admin-form" style="margin-bottom:12px">
+            <div class="field">
+              <label for="emailModeSelect">SENDER PROVIDER</label>
+              <select id="emailModeSelect" name="mode">
+                <option value="smtp">Gmail / SMTP (Recommended — Works for ALL emails)</option>
+                <option value="resend">Resend API Key</option>
+              </select>
+            </div>
+            <div class="field" id="smtpUserWrap">
+              <label for="smtpUserInput">GMAIL / SMTP EMAIL</label>
+              <input id="smtpUserInput" name="smtpUser" type="email" placeholder="yourgmail@gmail.com">
+            </div>
+            <div class="field" id="smtpPassWrap">
+              <label for="smtpPassInput">16-CHAR APP PASSWORD (WRITE-ONLY)</label>
+              <input id="smtpPassInput" name="smtpPass" type="password" placeholder="Leave blank to keep saved password">
+            </div>
+            <div class="field" id="resendKeyWrap" hidden>
+              <label for="resendKeyInput">RESEND API KEY (WRITE-ONLY)</label>
+              <input id="resendKeyInput" name="resendApiKey" type="password" placeholder="re_... (leave blank to keep saved)">
+            </div>
+            <div class="field" id="resendFromWrap" hidden>
+              <label for="resendFromInput">VERIFIED FROM EMAIL (OPTIONAL)</label>
+              <input id="resendFromInput" name="fromAddress" type="email" placeholder="bookings@northridecab.in">
+            </div>
+            <div class="wide admin-actions">
+              <button class="small-btn" type="submit">Save Email Sender</button>
+              <button class="small-btn secondary" type="button" id="testAllEmailsBtn">&#9993; Send Live Test to All Enabled Emails</button>
+            </div>
+          </form>
+          <div id="emailSenderResult" class="admin-notice" hidden></div>
+        </div>
+
         <!-- EMAIL RECIPIENTS MANAGER -->
         <div class="recipient-section">
           <h3>&#9993; Email Recipients</h3>
@@ -361,7 +400,7 @@
             <button class="small-btn" type="submit">Save Number</button>
           </form>
           <div id="waRecipientsList" class="admin-table-wrap">Loading…</div>
-          <small style="color:#524B4F;display:block;margin-top:6px">Note: Recipients still require approved Meta Utility templates (<code>northride_new_booking_v1</code>) and valid Cloud API credentials.</small>
+          <small style="color:#475569;display:block;margin-top:6px">Note: Recipients still require approved Meta Utility templates (<code>northride_new_booking_v1</code>) and valid Cloud API credentials.</small>
         </div>
 
         <!-- 8 GRANULAR NOTIFICATION PREFERENCES -->
@@ -382,7 +421,7 @@
           </form>
         </div>
 
-        <hr style="border:0;border-top:1px solid #E6E1DA;margin:28px 0">
+        <hr style="border:0;border-top:1px solid #E2E8F0;margin:28px 0">
 
         <h2>Website Announcement</h2>
         <form id="settingsForm" class="admin-form">
@@ -390,7 +429,7 @@
           <div class="wide"><button class="small-btn" type="submit">Save Message</button></div>
         </form>
 
-        <hr style="border:0;border-top:1px solid #E6E1DA;margin:28px 0">
+        <hr style="border:0;border-top:1px solid #E2E8F0;margin:28px 0">
 
         <h2>Change Admin Password</h2>
         <form id="passwordForm" class="admin-form">
@@ -426,7 +465,7 @@
         </div>
         <button type="button" id="closeConfirmModal" class="small-btn secondary">&times;</button>
       </div>
-      <p id="confirmModalSummary" style="font-size:13.5px;color:#3F383D;line-height:1.55;margin-top:0"></p>
+      <p id="confirmModalSummary" style="font-size:13.5px;color:#334155;line-height:1.55;margin-top:0"></p>
       <div class="admin-form" style="grid-template-columns:1fr">
         <div class="field">
           <label for="confirmFareInput">CONFIRMED FARE (&#8377; OPTIONAL)</label>
@@ -448,6 +487,6 @@
     </div>
   </div>
 
-  <script src="/admin.js?v=20260419" defer></script>
+  <script src="/admin.js?v=20260420" defer></script>
 </body>
 </html>
