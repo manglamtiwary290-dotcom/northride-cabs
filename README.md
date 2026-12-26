@@ -21,7 +21,7 @@ The first run creates the local SQLite database and initial admin account from `
 - Mobile, tablet, laptop and desktop responsive front page.
 - Booking fields: trip type, car category, pickup/drop, date/time, name, phone, payment preference, optional notes.
 - Chandigarh pre-filled as the primary pickup hub.
-- Direct phone links: +91 98723 47745 and +91 60805 56037.
+- Direct phone links: +91 98723 47745 and +91 99887 58566.
 - Persistent SQLite bookings and customer IDs; repeat bookings on a matching phone reuse the customer ID.
 - Password-hashed admin login, session cookies, login/booking rate limits, Helmet security headers, server-side input validation.
 - Admin booking status changes; optional SMS on customer booking and on admin confirmation.

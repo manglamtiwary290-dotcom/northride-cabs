@@ -35,7 +35,7 @@ test('End-to-end lifecycle + security (auth, CSRF, secret redaction, legal pages
   process.env.ADMIN_USERNAME = 'owner';
   process.env.ADMIN_PASSWORD = 'E2eStrongPassword!99';
   process.env.ADMIN_NOTIFICATION_EMAIL = 'owner@example.com';
-  process.env.WHATSAPP_ADMIN_NUMBER = '+916280556037';
+  process.env.WHATSAPP_ADMIN_NUMBER = '+919988758566';
   process.env.RESEND_API_KEY = 're_super_secret_should_never_leak';
   process.env.EMAIL_FROM_ADDRESS = 'bookings@northridecab.in';
   process.env.WHATSAPP_ACCESS_TOKEN = 'EAA_SUPER_SECRET_TOKEN_SHOULD_NOT_LEAK';

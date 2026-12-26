@@ -49,7 +49,7 @@ test('Notification engine: email & WhatsApp run independently, retry on transien
       retryDelaysMs: [10, 20, 30],
       getNotificationSettings: () => ({
         adminEmail: 'owner@example.com',
-        adminWhatsApp: '+916280556037',
+        adminWhatsApp: '+919988758566',
         ownerEmailEnabled: true,
         ownerWhatsAppEnabled: true,
         ownerSmsEnabled: false,
@@ -108,9 +108,9 @@ test('Notification engine: email & WhatsApp run independently, retry on transien
 });
 
 test('WhatsApp provider maps E.164, 11 template params, token expiry (190), and template rejection (132001)', async () => {
-  assert.equal(waReal.formatE164('6280556037'), '+916280556037');
+  assert.equal(waReal.formatE164('9988758566'), '+919988758566');
   assert.equal(waReal.formatE164('09872347745'), '+919872347745');
-  assert.equal(waReal.toWhatsAppDigits('+91 62805 56037'), '916280556037');
+  assert.equal(waReal.toWhatsAppDigits('+91 99887 58566'), '919988758566');
 
   const params = waReal.buildNewBookingTemplateParams({
     reference: 'NRC-101',
@@ -134,7 +134,7 @@ test('WhatsApp provider maps E.164, 11 template params, token expiry (190), and 
   const prevPid = process.env.WHATSAPP_PHONE_NUMBER_ID;
   delete process.env.WHATSAPP_ACCESS_TOKEN;
   delete process.env.WHATSAPP_PHONE_NUMBER_ID;
-  const missingRes = await waReal.sendTemplateMessage({ to: '6280556037', parameters: params });
+  const missingRes = await waReal.sendTemplateMessage({ to: '9988758566', parameters: params });
   assert.equal(missingRes.ok, false);
   assert.equal(missingRes.errorCode, 'CONFIG_MISSING');
   assert.equal(missingRes.retryable, false);
@@ -149,7 +149,7 @@ test('WhatsApp provider maps E.164, 11 template params, token expiry (190), and 
       status: 401,
       json: async () => ({ error: { code: 190, message: 'Invalid OAuth access token EAATESTSECRET123456' } })
     });
-    const exp = await waReal.sendTemplateMessage({ to: '6280556037', parameters: params });
+    const exp = await waReal.sendTemplateMessage({ to: '9988758566', parameters: params });
     assert.equal(exp.errorCode, 'TOKEN_EXPIRED');
     assert.equal(exp.retryable, false);
     assert.ok(!exp.errorMessage.includes('EAATESTSECRET123456'), 'Token must be redacted from error messages');
@@ -159,7 +159,7 @@ test('WhatsApp provider maps E.164, 11 template params, token expiry (190), and 
       status: 400,
       json: async () => ({ error: { code: 132001, message: 'Template name does not exist in the translation' } })
     });
-    const tpl = await waReal.sendTemplateMessage({ to: '6280556037', parameters: params });
+    const tpl = await waReal.sendTemplateMessage({ to: '9988758566', parameters: params });
     assert.equal(tpl.errorCode, 'TEMPLATE_ERROR');
     assert.equal(tpl.retryable, false);
   } finally {
@@ -235,7 +235,7 @@ test('Webhook verification rejects invalid signatures, ignores duplicates, and u
     const now = new Date().toISOString();
     ctx.db.prepare(`
       INSERT INTO notification_jobs (idempotency_key, channel, recipient, event_type, payload_json, status, provider_message_id, created_at, updated_at)
-      VALUES ('wa-wh-1', 'whatsapp', '+916280556037', 'owner_new_booking', '{}', 'Accepted By Provider', 'wamid.WH001', ?, ?),
+      VALUES ('wa-wh-1', 'whatsapp', '+919988758566', 'owner_new_booking', '{}', 'Accepted By Provider', 'wamid.WH001', ?, ?),
              ('em-wh-1', 'email', 'owner@example.com', 'owner_new_booking', '{}', 'Accepted By Provider', 're_WH001', ?, ?)
     `).run(now, now, now, now);
 

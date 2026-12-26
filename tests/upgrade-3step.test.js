@@ -34,7 +34,7 @@ function setupTestServer({ mockEmail, mockWa, mockSms } = {}) {
   process.env.ADMIN_USERNAME = 'owner';
   process.env.ADMIN_PASSWORD = 'Strong3StepPassword!42';
   process.env.ADMIN_NOTIFICATION_EMAIL = 'primary-owner@example.com';
-  process.env.WHATSAPP_ADMIN_NUMBER = '+916280556037';
+  process.env.WHATSAPP_ADMIN_NUMBER = '+919988758566';
   process.env.RESEND_API_KEY = 're_test_key_redacted_check';
   process.env.EMAIL_FROM_ADDRESS = 'bookings@northridecab.in';
   process.env.WHATSAPP_ACCESS_TOKEN = 'EAA_TEST_TOKEN_REDACTED_CHECK';
@@ -193,7 +193,7 @@ test('TEST 1 & 2: 3-step booking, multi-recipient owner alerts, CONFIRM RIDE wit
     const ownerEmailRecipients = sentEmails.map(e => e.to).sort();
     const ownerWaRecipients = sentWa.map(w => w.to).sort();
     assert.deepEqual(ownerEmailRecipients, ['ops-owner@example.com', 'primary-owner@example.com']);
-    assert.deepEqual(ownerWaRecipients, ['+916280556037', '+919811122233']);
+    assert.deepEqual(ownerWaRecipients, ['+919811122233', '+919988758566']);
     assert.ok(sentEmails[0].subject.includes('NEW TAXI BOOKING RECEIVED'));
     assert.ok(sentEmails[0].subject.includes(bData.reference));
     assert.equal(sentWa[0].templateName, 'northride_new_booking_v1');
@@ -773,5 +773,61 @@ test('TEST 8: Permanent admin login across restart (remember cookie), logout rev
     if (prevPass === undefined) delete process.env.ADMIN_PASSWORD; else process.env.ADMIN_PASSWORD = prevPass;
     if (prevUser === undefined) delete process.env.ADMIN_USERNAME; else process.env.ADMIN_USERNAME = prevUser;
     if (prevSec === undefined) delete process.env.SESSION_SECRET; else process.env.SESSION_SECRET = prevSec;
+  }
+});
+
+test('Phone/WhatsApp replacement: defaults to +91 99887 58566, /contact updated, legacy +916280556037 migrated', async () => {
+  const { initDatabase } = require('../lib/db');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'northride-phone-mig-'));
+  const dbPath = path.join(dir, 'mig.sqlite');
+  const reviewsFile = path.join(dir, 'reviews.json');
+  fs.writeFileSync(reviewsFile, '[]', 'utf8');
+
+  const prevSupportWa = process.env.SUPPORT_WHATSAPP_NUMBER;
+  const prevAdminWa = process.env.WHATSAPP_ADMIN_NUMBER;
+  delete process.env.SUPPORT_WHATSAPP_NUMBER;
+  delete process.env.WHATSAPP_ADMIN_NUMBER;
+
+  let server;
+  let db;
+  try {
+    // 1. Seed a legacy DB containing +916280556037 and reset migration marker
+    const seedDb = initDatabase(dbPath);
+    const now = new Date().toISOString();
+    seedDb.prepare("DELETE FROM settings WHERE key = 'migrated_wa_9988758566_v1'").run();
+    seedDb.prepare("INSERT INTO notification_recipients (channel, address, label, enabled, is_primary, events_json, created_at, updated_at) VALUES ('whatsapp', '+916280556037', 'Legacy Owner', 1, 1, '[\"new_booking\"]', ?, ?)").run(now, now);
+    seedDb.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('notification_settings', ?)").run(JSON.stringify({ adminWhatsApp: '+916280556037' }));
+    seedDb.close();
+
+    // 2. Re-open via createApp -> triggers migration and serves /api/public-data + /contact
+    const ctx = createApp({ dbPath, reviewsFile, useMemorySessionStore: true, disableRateLimit: true, disableAutoDispatch: true, skipSeed: true });
+    db = ctx.db;
+    server = ctx.app.listen(0);
+    await new Promise(r => server.once('listening', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    const pub = await (await fetch(`${baseUrl}/api/public-data`)).json();
+    assert.equal(pub.support.whatsappNumber, '+91 99887 58566');
+    assert.equal(pub.support.whatsappUrl, 'https://wa.me/919988758566');
+    assert.equal(pub.support.secondaryPhone, '+91 99887 58566');
+    assert.ok(!JSON.stringify(pub).includes('6280556037'));
+
+    const contactRes = await fetch(`${baseUrl}/contact`);
+    assert.equal(contactRes.status, 200);
+    const contactHtml = await contactRes.text();
+    assert.ok(contactHtml.includes('https://wa.me/919988758566'));
+    assert.ok(contactHtml.includes('+91 99887 58566'));
+    assert.ok(!contactHtml.includes('6280556037'));
+
+    const waRows = db.prepare("SELECT address, is_primary FROM notification_recipients WHERE channel = 'whatsapp'").all();
+    assert.deepEqual(waRows, [{ address: '+919988758566', is_primary: 1 }]);
+    const savedNotif = JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'notification_settings'").get().value);
+    assert.equal(savedNotif.adminWhatsApp, '+919988758566');
+  } finally {
+    if (server) { server.closeAllConnections?.(); await new Promise(r => server.close(() => r())); }
+    try { db?.close(); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (prevSupportWa === undefined) delete process.env.SUPPORT_WHATSAPP_NUMBER; else process.env.SUPPORT_WHATSAPP_NUMBER = prevSupportWa;
+    if (prevAdminWa === undefined) delete process.env.WHATSAPP_ADMIN_NUMBER; else process.env.WHATSAPP_ADMIN_NUMBER = prevAdminWa;
   }
 });

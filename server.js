@@ -123,7 +123,7 @@ function createSmsProvider() {
 function getSupportInfo() {
   const primaryPhone = (process.env.SUPPORT_PHONE_PRIMARY || '+91 98723 47745').trim();
   const secondaryPhone = (process.env.SUPPORT_PHONE_SECONDARY || '+91 99887 58566').trim();
-  const whatsappNumber = (process.env.SUPPORT_WHATSAPP_NUMBER || process.env.WHATSAPP_ADMIN_NUMBER || '+91 62805 56037').trim();
+  const whatsappNumber = (process.env.SUPPORT_WHATSAPP_NUMBER || process.env.WHATSAPP_ADMIN_NUMBER || '+91 99887 58566').trim();
   const whatsappDigits = whatsappNumber.replace(/\D/g, '').slice(-10);
   const supportEmail = (process.env.SUPPORT_EMAIL || '').trim();
   return {
