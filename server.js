@@ -13,13 +13,15 @@ const twilio = require('twilio');
 const fs = require('fs');
 const multer = require('multer');
 
-const { initDatabase, getNotificationSettings } = require('./lib/db');
+const { initDatabase, getNotificationSettings, getNotificationRecipients, parseRecipientRow } = require('./lib/db');
 const {
   FARE_KEYS,
   FARE_DEFAULTS,
+  TRIP_TYPES,
   VEHICLE_LIMITS,
   getPassengerLimit,
   calculateFareEstimate,
+  calculateFleetEstimates,
   getFarePolicySummary
 } = require('./lib/fares');
 const defaultEmailProvider = require('./lib/emailProvider');
@@ -37,6 +39,19 @@ function isValidIndianMobile(value) {
   if (digits.length === 10) return /^[6-9]\d{9}$/.test(digits);
   if (digits.length === 11 && digits.startsWith('0')) return /^[6-9]\d{9}$/.test(digits.slice(1));
   if (digits.length === 12 && digits.startsWith('91')) return /^[6-9]\d{9}$/.test(digits.slice(2));
+  return false;
+}
+
+// Accepts valid Indian mobile numbers OR explicit international E.164 numbers (+country...)
+function isValidBookingPhone(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return false;
+  if (isValidIndianMobile(raw)) return true;
+  if (raw.startsWith('+')) {
+    const compact = raw.replace(/[\s()-]/g, '');
+    if (compact.startsWith('+91')) return isValidIndianMobile(compact);
+    return /^\+[1-9]\d{7,14}$/.test(compact);
+  }
   return false;
 }
 
@@ -539,27 +554,52 @@ function createApp(options = {}) {
       phones: [support.primaryPhone, support.secondaryPhone].filter(Boolean),
       support,
       farePrices,
+      tripTypes: TRIP_TYPES,
       vehicleLimits: VEHICLE_LIMITS,
       farePolicySummary: getFarePolicySummary()
     });
   });
 
-  // Single-source-of-truth live fare estimate endpoint
+  // Single-source-of-truth live fare estimate endpoint (+ per-vehicle fleetEstimates for Step 2)
   app.post('/api/fare-estimate', (req, res) => {
     const pickup = clean(req.body?.pickup, 180);
     const dropoff = clean(req.body?.dropoff, 180);
-    const tripType = clean(req.body?.tripType, 50) || 'One-way';
+    const tripType = clean(req.body?.tripType, 50) || 'One Way';
     const carCategory = clean(req.body?.carCategory, 50) || 'Sedan';
+    const returnDate = clean(req.body?.returnDate, 10);
+    const farePrices = readFarePrices();
 
     const estimate = calculateFareEstimate({
       pickup,
       dropoff,
       tripType,
       carCategory,
-      farePrices: readFarePrices()
+      farePrices,
+      returnDate
     });
 
-    return res.json(estimate);
+    const activeCars = db.prepare(`
+      SELECT id, name, category, description, image_url,
+             COALESCE(seating_capacity, 4) AS seating_capacity,
+             COALESCE(luggage_capacity, '2 Large Bags') AS luggage_capacity,
+             COALESCE(ac_details, 'Full AC') AS ac_details,
+             starting_fare,
+             COALESCE(display_order, 0) AS display_order
+      FROM cars
+      WHERE active = 1
+      ORDER BY display_order ASC, id DESC
+    `).all();
+
+    const fleetEstimates = calculateFleetEstimates({
+      pickup,
+      dropoff,
+      tripType,
+      cars: activeCars,
+      farePrices,
+      returnDate
+    });
+
+    return res.json({ ...estimate, fleetEstimates });
   });
 
   // CUSTOMER REVIEWS
@@ -626,13 +666,17 @@ function createApp(options = {}) {
       email: clean(req.body.email, 160),
       tripType: clean(req.body.tripType, 50),
       carCategory: clean(req.body.carCategory, 50),
+      selectedCarId: req.body.selectedCarId ? Number(req.body.selectedCarId) : null,
+      selectedCarName: clean(req.body.selectedCarName, 120),
       pickup: clean(req.body.pickup, 180),
       dropoff: clean(req.body.dropoff, 180),
       pickupDate: clean(req.body.pickupDate, 10),
+      returnDate: clean(req.body.returnDate, 10),
       pickupTime: clean(req.body.pickupTime, 5),
       passengerCount: req.body.passengerCount === undefined || req.body.passengerCount === ''
         ? 1
         : Number(req.body.passengerCount),
+      preferredContactMethod: clean(req.body.preferredContactMethod || req.body.preferredContact || 'WhatsApp', 30),
       whatsappOptIn: Boolean(req.body.whatsappOptIn === true || req.body.whatsappOptIn === 'true' || req.body.whatsappOptIn === 'on' || req.body.whatsappOptIn === 1 || req.body.whatsappOptIn === '1'),
       notes: clean(req.body.notes, 1200),
       paymentMethod: clean(req.body.paymentMethod, 80)
@@ -648,9 +692,9 @@ function createApp(options = {}) {
       });
     }
 
-    if (!isValidIndianMobile(b.phone)) {
+    if (!isValidBookingPhone(b.phone)) {
       return res.status(400).json({
-        error: 'Please enter a valid 10-digit Indian mobile number (e.g. +91 98765 43210).'
+        error: 'Please enter a valid 10-digit Indian mobile number or international number with country code (e.g. +91 98765 43210).'
       });
     }
 
@@ -660,11 +704,38 @@ function createApp(options = {}) {
       });
     }
 
-    const maxPax = getPassengerLimit(b.carCategory);
+    if (b.returnDate) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.returnDate) || b.returnDate < b.pickupDate) {
+        return res.status(400).json({
+          error: 'Return date must be on or after the journey date.'
+        });
+      }
+    }
+
+    const isRoundTrip = b.tripType.toLowerCase().includes('round');
+    if (isRoundTrip && b.returnDate && b.returnDate < b.pickupDate) {
+      return res.status(400).json({
+        error: 'Return date cannot be earlier than the pickup date.'
+      });
+    }
+
+    // Look up selected car seating limit if selectedCarId supplied
+    let chosenCar = null;
+    if (b.selectedCarId && Number.isSafeInteger(b.selectedCarId)) {
+      try {
+        chosenCar = db.prepare('SELECT id, name, category, COALESCE(seating_capacity, 4) AS seating_capacity FROM cars WHERE id = ?').get(b.selectedCarId);
+      } catch {}
+    }
+    const effectiveCarName = chosenCar?.name || b.selectedCarName || '';
+    const maxPax = chosenCar ? Number(chosenCar.seating_capacity || 4) : getPassengerLimit(b.carCategory);
     if (!Number.isInteger(b.passengerCount) || b.passengerCount < 1 || b.passengerCount > maxPax) {
       return res.status(400).json({
-        error: `Passenger count for ${b.carCategory} must be between 1 and ${maxPax}.`
+        error: `Passenger count for ${effectiveCarName || b.carCategory} must be between 1 and ${maxPax}.`
       });
+    }
+
+    if (!['WhatsApp', 'Phone Call', 'Email'].includes(b.preferredContactMethod)) {
+      b.preferredContactMethod = 'WhatsApp';
     }
 
     if (
@@ -780,44 +851,48 @@ function createApp(options = {}) {
         dropoff: b.dropoff,
         tripType: b.tripType,
         carCategory: b.carCategory,
-        farePrices: readFarePrices()
+        farePrices: readFarePrices(),
+        returnDate: b.returnDate
       });
 
       const now = new Date().toISOString();
       const reference = 'NRC-' + Date.now().toString(36).toUpperCase() + '-' + crypto.randomBytes(2).toString('hex').toUpperCase();
+      const normalizedE164 = whatsappProvider.formatE164(b.phone) || standardPhone || normalized;
 
       // Persist user, booking, and initial status history atomically BEFORE attempting notifications
       const saveTx = db.transaction(() => {
         let user = db.prepare(`
           SELECT id, name, phone FROM users
           WHERE phone = ? OR phone LIKE ? OR phone = ?
-        `).get(standardPhone, `%${last10}`, normalized);
+        `).get(normalizedE164, `%${last10}`, normalized);
 
         if (!user) {
           user = { id: 'NR-' + crypto.randomBytes(4).toString('hex').toUpperCase() };
           db.prepare('INSERT INTO users(id, name, phone, created_at) VALUES(?, ?, ?, ?)').run(
-            user.id, b.name, standardPhone || normalized, now
+            user.id, b.name, normalizedE164, now
           );
         } else {
           db.prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?').run(
-            b.name, standardPhone || user.phone, user.id
+            b.name, normalizedE164, user.id
           );
         }
 
         const insertInfo = db.prepare(`
           INSERT INTO bookings(
             reference, user_id, trip_type, car_category,
-            pickup, dropoff, pickup_date, pickup_time,
+            pickup, dropoff, pickup_date, return_date, pickup_time,
             notes, payment_method, status, created_at, updated_at,
-            customer_email, passenger_count, whatsapp_opt_in,
+            customer_email, passenger_count, whatsapp_opt_in, whatsapp_opt_in_at,
+            selected_car_id, selected_car_name, preferred_contact,
             estimated_fare, estimated_distance_km, fare_breakdown_json
           )
-          VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           reference, user.id, b.tripType, b.carCategory,
-          b.pickup, b.dropoff, b.pickupDate, b.pickupTime,
+          b.pickup, b.dropoff, b.pickupDate, b.returnDate || null, b.pickupTime,
           b.notes, b.paymentMethod, now, now,
-          b.email || null, b.passengerCount, b.whatsappOptIn ? 1 : 0,
+          b.email || null, b.passengerCount, b.whatsappOptIn ? 1 : 0, b.whatsappOptIn ? now : null,
+          chosenCar?.id || null, effectiveCarName || null, b.preferredContactMethod,
           fareEstimate.estimatedFare, fareEstimate.estimatedDistanceKm,
           JSON.stringify(fareEstimate)
         );
@@ -840,15 +915,19 @@ function createApp(options = {}) {
             reference,
             user_id: user.id,
             name: b.name,
-            phone: standardPhone || normalized,
+            phone: normalizedE164,
             customer_email: b.email || null,
             trip_type: b.tripType,
             car_category: b.carCategory,
+            selected_car_id: chosenCar?.id || null,
+            selected_car_name: effectiveCarName || null,
             pickup: b.pickup,
             dropoff: b.dropoff,
             pickup_date: b.pickupDate,
+            return_date: b.returnDate || null,
             pickup_time: b.pickupTime,
             passenger_count: b.passengerCount,
+            preferred_contact: b.preferredContactMethod,
             whatsapp_opt_in: b.whatsappOptIn ? 1 : 0,
             estimated_fare: fareEstimate.estimatedFare,
             estimated_distance_km: fareEstimate.estimatedDistanceKm,
@@ -1057,6 +1136,42 @@ function createApp(options = {}) {
     res.json(bookings);
   });
 
+  app.get('/api/admin/metrics', requireAdmin, (req, res) => {
+    const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const rows = db.prepare(`
+      SELECT status, created_at, accepted_at, COALESCE(confirmed_fare, estimated_fare, 0) AS fare_value
+      FROM bookings
+    `).all();
+
+    const metrics = {
+      totalBookings: rows.length,
+      newToday: 0,
+      pending: 0,
+      confirmed: 0,
+      completed: 0,
+      cancelledOrRejected: 0,
+      todayConfirmedRevenue: 0
+    };
+
+    for (const r of rows) {
+      if (r.status === 'Pending') metrics.pending++;
+      else if (r.status === 'Confirmed') metrics.confirmed++;
+      else if (r.status === 'Completed') metrics.completed++;
+      else if (r.status === 'Cancelled' || r.status === 'Rejected' || r.status === 'No-show') metrics.cancelledOrRejected++;
+
+      try {
+        const createdIst = new Date(r.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+        if (createdIst === todayIst) metrics.newToday++;
+        const revDate = r.accepted_at ? new Date(r.accepted_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : createdIst;
+        if ((r.status === 'Confirmed' || r.status === 'Completed') && revDate === todayIst && Number(r.fare_value) > 0) {
+          metrics.todayConfirmedRevenue += Number(r.fare_value);
+        }
+      } catch {}
+    }
+
+    return res.json(metrics);
+  });
+
   app.get('/api/admin/bookings/:id/details', requireAdmin, (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id <= 0) {
@@ -1104,6 +1219,10 @@ function createApp(options = {}) {
     const id = Number(req.params.id);
     const status = clean(req.body.status, 30);
     const reason = clean(req.body.reason, 500);
+    const rawConfirmedFare = req.body.confirmed_fare;
+    const confirmedFare = (rawConfirmedFare !== undefined && rawConfirmedFare !== null && rawConfirmedFare !== '' && Number.isFinite(Number(rawConfirmedFare)) && Number(rawConfirmedFare) >= 0)
+      ? Math.round(Number(rawConfirmedFare))
+      : null;
 
     if (!Number.isSafeInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'Invalid booking ID.' });
@@ -1126,16 +1245,20 @@ function createApp(options = {}) {
     const now = new Date().toISOString();
     const adminUsername = req.session.admin.username;
     const isAccepting = status === 'Confirmed' && booking.status !== 'Confirmed';
+    const nextConfirmedFare = status === 'Confirmed'
+      ? (confirmedFare !== null ? confirmedFare : booking.confirmed_fare)
+      : booking.confirmed_fare;
 
     db.prepare(`
       UPDATE bookings
       SET status = ?,
+          confirmed_fare = ?,
           accepted_at = CASE WHEN ? THEN ? ELSE accepted_at END,
           accepted_by = CASE WHEN ? THEN ? ELSE accepted_by END,
           status_reason = COALESCE(NULLIF(?, ''), status_reason),
           updated_at = ?
       WHERE id = ?
-    `).run(status, isAccepting ? 1 : 0, now, isAccepting ? 1 : 0, adminUsername, reason, now, booking.id);
+    `).run(status, nextConfirmedFare, isAccepting ? 1 : 0, now, isAccepting ? 1 : 0, adminUsername, reason, now, booking.id);
 
     recordStatusHistory({
       bookingId: booking.id,
@@ -1143,10 +1266,16 @@ function createApp(options = {}) {
       fromStatus: booking.status,
       toStatus: status,
       changedBy: adminUsername,
-      reason: reason || null
+      reason: reason || (status === 'Confirmed' && nextConfirmedFare != null ? `Confirmed at ₹${nextConfirmedFare.toLocaleString('en-IN')}` : null)
     });
 
-    const updated = { ...booking, status, accepted_at: isAccepting ? now : booking.accepted_at, accepted_by: isAccepting ? adminUsername : booking.accepted_by };
+    const updated = {
+      ...booking,
+      status,
+      confirmed_fare: nextConfirmedFare,
+      accepted_at: isAccepting ? now : booking.accepted_at,
+      accepted_by: isAccepting ? adminUsername : booking.accepted_by
+    };
     const queued = notificationEngine.enqueueCustomerStatusNotifications(updated, status, reason, getSupportInfo());
 
     if (queued.length > 0 && !options.disableAutoDispatch) {
@@ -1158,6 +1287,7 @@ function createApp(options = {}) {
     return res.json({
       ok: true,
       status,
+      confirmedFare: nextConfirmedFare,
       notificationsQueued: queued.filter(q => q.created).length,
       smsConfigured: smsProvider.isConfigured(),
       smsSent: false
@@ -1314,6 +1444,188 @@ function createApp(options = {}) {
     return res.json({ ok: true, processedCount: processed.length, processed });
   });
 
+  // MULTI-RECIPIENT NOTIFICATION MANAGEMENT (Email & WhatsApp)
+  app.get('/api/admin/notification-recipients', requireAdmin, (req, res) => {
+    const settings = getNotificationSettings(db);
+    return res.json({
+      emailRecipients: settings.emailRecipients,
+      whatsappRecipients: settings.whatsappRecipients,
+      preferences: {
+        newBookingEmail: settings.newBookingEmail,
+        newBookingWhatsApp: settings.newBookingWhatsApp,
+        confirmedRideEmail: settings.confirmedRideEmail,
+        confirmedRideWhatsApp: settings.confirmedRideWhatsApp,
+        rejectedBookingEmail: settings.rejectedBookingEmail,
+        rejectedBookingWhatsApp: settings.rejectedBookingWhatsApp,
+        cancelledBookingEmail: settings.cancelledBookingEmail,
+        failedNotificationAlert: settings.failedNotificationAlert
+      },
+      providers: {
+        email: emailProvider.getEmailConfigStatus(settings),
+        whatsapp: whatsappProvider.getWhatsAppConfigStatus(settings),
+        sms: { configured: smsProvider.isConfigured() }
+      }
+    });
+  });
+
+  app.post('/api/admin/notification-recipients', requireAdmin, requireCsrf, (req, res) => {
+    const id = Number(req.body.id) || 0;
+    const channel = clean(req.body.channel, 20).toLowerCase();
+    const rawAddress = clean(req.body.address, 160);
+    const label = clean(req.body.label, 80);
+    const enabled = req.body.enabled === false || req.body.enabled === 0 ? 0 : 1;
+    const isPrimary = req.body.is_primary === true || req.body.is_primary === 1 ? 1 : 0;
+    const events = Array.isArray(req.body.events) && req.body.events.length
+      ? req.body.events.map(e => clean(e, 40)).filter(Boolean)
+      : ['new_booking', 'failed_alert'];
+
+    if (!['email', 'whatsapp'].includes(channel)) {
+      return res.status(400).json({ error: 'Channel must be email or whatsapp.' });
+    }
+
+    let address = rawAddress;
+    if (channel === 'email') {
+      if (!address || !isValidEmail(address)) {
+        return res.status(400).json({ error: 'Please enter a valid email address.' });
+      }
+      address = address.toLowerCase();
+    } else {
+      if (!isValidBookingPhone(rawAddress)) {
+        return res.status(400).json({ error: 'Please enter a valid WhatsApp number with country code (e.g. +919876543210).' });
+      }
+      address = whatsappProvider.formatE164(rawAddress);
+    }
+
+    const now = new Date().toISOString();
+    try {
+      const saveRecipientTx = db.transaction(() => {
+        if (isPrimary) {
+          db.prepare('UPDATE notification_recipients SET is_primary = 0 WHERE channel = ?').run(channel);
+        }
+        if (id) {
+          const existing = db.prepare('SELECT id FROM notification_recipients WHERE id = ?').get(id);
+          if (!existing) return null;
+          db.prepare(`
+            UPDATE notification_recipients
+            SET channel = ?, address = ?, label = ?, enabled = ?, is_primary = ?, events_json = ?, updated_at = ?
+            WHERE id = ?
+          `).run(channel, address, label, enabled, isPrimary, JSON.stringify(events), now, id);
+          return id;
+        }
+        const info = db.prepare(`
+          INSERT INTO notification_recipients (channel, address, label, enabled, is_primary, events_json, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(channel, address, label, enabled, isPrimary, JSON.stringify(events), now, now);
+        return Number(info.lastInsertRowid);
+      });
+
+      const savedId = saveRecipientTx();
+      if (!savedId) return res.status(404).json({ error: 'Recipient not found.' });
+      const row = db.prepare('SELECT * FROM notification_recipients WHERE id = ?').get(savedId);
+      return res.status(id ? 200 : 201).json({ ok: true, recipient: parseRecipientRow(row) });
+    } catch (err) {
+      if (String(err.message).includes('UNIQUE')) {
+        return res.status(409).json({ error: 'That recipient is already added for this channel.' });
+      }
+      console.error('Recipient save error:', err.message);
+      return res.status(500).json({ error: 'Failed to save recipient.' });
+    }
+  });
+
+  app.post('/api/admin/notification-recipients/:id/toggle', requireAdmin, requireCsrf, (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid recipient ID.' });
+    const existing = db.prepare('SELECT * FROM notification_recipients WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Recipient not found.' });
+
+    const now = new Date().toISOString();
+    const tx = db.transaction(() => {
+      if (req.body.setPrimary === true) {
+        db.prepare('UPDATE notification_recipients SET is_primary = 0 WHERE channel = ?').run(existing.channel);
+        db.prepare('UPDATE notification_recipients SET is_primary = 1, enabled = 1, updated_at = ? WHERE id = ?').run(now, id);
+      } else {
+        const nextEnabled = req.body.enabled !== undefined ? (req.body.enabled ? 1 : 0) : (existing.enabled ? 0 : 1);
+        db.prepare('UPDATE notification_recipients SET enabled = ?, updated_at = ? WHERE id = ?').run(nextEnabled, now, id);
+      }
+    });
+    tx();
+    const updated = db.prepare('SELECT * FROM notification_recipients WHERE id = ?').get(id);
+    return res.json({ ok: true, recipient: parseRecipientRow(updated) });
+  });
+
+  app.delete('/api/admin/notification-recipients/:id', requireAdmin, requireCsrf, (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid recipient ID.' });
+    const result = db.prepare('DELETE FROM notification_recipients WHERE id = ?').run(id);
+    if (result.changes === 0) return res.status(404).json({ error: 'Recipient not found.' });
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/admin/notification-recipients/:id/test', requireAdmin, requireCsrf, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid recipient ID.' });
+    const recipient = db.prepare('SELECT * FROM notification_recipients WHERE id = ?').get(id);
+    if (!recipient) return res.status(404).json({ error: 'Recipient not found.' });
+
+    if (recipient.channel === 'email') {
+      const content = emailProvider.buildTestEmail(recipient.address, publicBaseUrl);
+      const enq = notificationEngine.enqueueJob({
+        idempotencyKey: `admin_test_email:${recipient.id}:${Date.now()}:${crypto.randomBytes(2).toString('hex')}`,
+        channel: 'email',
+        recipient: recipient.address,
+        eventType: 'admin_test_email',
+        payload: content,
+        maxAttempts: 1
+      });
+      const retryRes = await notificationEngine.retryJob(enq.jobId, req.session.admin.username);
+      const ok = retryRes.outcome?.status === 'Accepted By Provider';
+      return res.status(ok ? 200 : 502).json({
+        ok,
+        status: retryRes.outcome?.status,
+        providerMessageId: retryRes.outcome?.messageId || null,
+        errorCode: retryRes.outcome?.errorCode || null,
+        errorMessage: retryRes.outcome?.errorMessage || null
+      });
+    }
+
+    const env = whatsappProvider.getWhatsAppEnv();
+    const testBooking = {
+      reference: 'NRC-TEST-' + crypto.randomBytes(2).toString('hex').toUpperCase(),
+      name: 'Test Notification',
+      phone: recipient.address,
+      pickup: 'Chandigarh Sector 17',
+      dropoff: 'Delhi Airport T3',
+      trip_type: 'One Way',
+      pickup_date: new Date().toISOString().slice(0, 10),
+      pickup_time: '10:00',
+      car_category: 'Sedan',
+      passenger_count: 2,
+      estimated_fare: 3199,
+      payment_method: 'Cash'
+    };
+    const enq = notificationEngine.enqueueJob({
+      idempotencyKey: `admin_test_whatsapp:${recipient.id}:${Date.now()}:${crypto.randomBytes(2).toString('hex')}`,
+      channel: 'whatsapp',
+      recipient: recipient.address,
+      eventType: 'admin_test_whatsapp',
+      payload: {
+        templateName: env.templateNewBooking || 'northride_new_booking_v1',
+        languageCode: env.templateLanguage || 'en',
+        parameters: whatsappProvider.buildNewBookingTemplateParams(testBooking)
+      },
+      maxAttempts: 1
+    });
+    const retryRes = await notificationEngine.retryJob(enq.jobId, req.session.admin.username);
+    const ok = retryRes.outcome?.status === 'Accepted By Provider';
+    return res.status(ok ? 200 : 502).json({
+      ok,
+      status: retryRes.outcome?.status,
+      providerMessageId: retryRes.outcome?.messageId || null,
+      errorCode: retryRes.outcome?.errorCode || null,
+      errorMessage: retryRes.outcome?.errorMessage || null
+    });
+  });
+
   app.get('/api/admin/notification-settings', requireAdmin, (req, res) => {
     const settings = getNotificationSettings(db);
     const emailStatus = emailProvider.getEmailConfigStatus(settings);
@@ -1340,7 +1652,15 @@ function createApp(options = {}) {
         ownerSmsEnabled: settings.ownerSmsEnabled,
         customerEmailEnabled: settings.customerEmailEnabled,
         customerWhatsAppEnabled: settings.customerWhatsAppEnabled,
-        customerSmsEnabled: settings.customerSmsEnabled
+        customerSmsEnabled: settings.customerSmsEnabled,
+        newBookingEmail: settings.newBookingEmail,
+        newBookingWhatsApp: settings.newBookingWhatsApp,
+        confirmedRideEmail: settings.confirmedRideEmail,
+        confirmedRideWhatsApp: settings.confirmedRideWhatsApp,
+        rejectedBookingEmail: settings.rejectedBookingEmail,
+        rejectedBookingWhatsApp: settings.rejectedBookingWhatsApp,
+        cancelledBookingEmail: settings.cancelledBookingEmail,
+        failedNotificationAlert: settings.failedNotificationAlert
       },
       envOverrides: {
         adminEmailFromEnv: Boolean(process.env.ADMIN_NOTIFICATION_EMAIL),
@@ -1355,31 +1675,61 @@ function createApp(options = {}) {
   });
 
   app.post('/api/admin/notification-settings', requireAdmin, requireCsrf, (req, res) => {
-    const adminEmail = clean(req.body.adminEmail, 160);
-    const adminWhatsApp = clean(req.body.adminWhatsApp, 25);
+    const prev = getNotificationSettings(db);
+    const adminEmail = req.body.adminEmail !== undefined ? clean(req.body.adminEmail, 160) : prev.adminEmail;
+    const adminWhatsApp = req.body.adminWhatsApp !== undefined ? clean(req.body.adminWhatsApp, 25) : prev.adminWhatsApp;
 
     if (adminEmail && !isValidEmail(adminEmail)) {
       return res.status(400).json({ error: 'Please enter a valid notification email address.' });
     }
-    if (adminWhatsApp && !isValidIndianMobile(adminWhatsApp) && !/^\+[1-9]\d{9,14}$/.test(adminWhatsApp.replace(/[\s()-]/g, ''))) {
+    if (adminWhatsApp && !isValidBookingPhone(adminWhatsApp)) {
       return res.status(400).json({ error: 'Please enter a valid WhatsApp number in E.164 or 10-digit Indian format.' });
     }
 
+    const formattedWa = adminWhatsApp ? (whatsappProvider.formatE164(adminWhatsApp) || adminWhatsApp) : '';
+
     const updated = {
       adminEmail,
-      adminWhatsApp: adminWhatsApp ? (whatsappProvider.formatE164(adminWhatsApp) || adminWhatsApp) : '',
-      ownerEmailEnabled: req.body.ownerEmailEnabled !== false,
-      ownerWhatsAppEnabled: req.body.ownerWhatsAppEnabled !== false,
-      ownerSmsEnabled: Boolean(req.body.ownerSmsEnabled),
-      customerEmailEnabled: req.body.customerEmailEnabled !== false,
-      customerWhatsAppEnabled: req.body.customerWhatsAppEnabled !== false,
-      customerSmsEnabled: Boolean(req.body.customerSmsEnabled)
+      adminWhatsApp: formattedWa,
+      newBookingEmail: req.body.newBookingEmail !== undefined ? Boolean(req.body.newBookingEmail) : (req.body.ownerEmailEnabled !== false),
+      newBookingWhatsApp: req.body.newBookingWhatsApp !== undefined ? Boolean(req.body.newBookingWhatsApp) : (req.body.ownerWhatsAppEnabled !== false),
+      confirmedRideEmail: req.body.confirmedRideEmail !== undefined ? Boolean(req.body.confirmedRideEmail) : (req.body.customerEmailEnabled !== false),
+      confirmedRideWhatsApp: req.body.confirmedRideWhatsApp !== undefined ? Boolean(req.body.confirmedRideWhatsApp) : (req.body.customerWhatsAppEnabled !== false),
+      rejectedBookingEmail: req.body.rejectedBookingEmail !== undefined ? Boolean(req.body.rejectedBookingEmail) : prev.rejectedBookingEmail,
+      rejectedBookingWhatsApp: req.body.rejectedBookingWhatsApp !== undefined ? Boolean(req.body.rejectedBookingWhatsApp) : prev.rejectedBookingWhatsApp,
+      cancelledBookingEmail: req.body.cancelledBookingEmail !== undefined ? Boolean(req.body.cancelledBookingEmail) : prev.cancelledBookingEmail,
+      failedNotificationAlert: req.body.failedNotificationAlert !== undefined ? Boolean(req.body.failedNotificationAlert) : prev.failedNotificationAlert,
+      ownerSmsEnabled: Boolean(req.body.ownerSmsEnabled ?? prev.ownerSmsEnabled),
+      customerSmsEnabled: Boolean(req.body.customerSmsEnabled ?? prev.customerSmsEnabled)
     };
+    updated.ownerEmailEnabled = updated.newBookingEmail;
+    updated.ownerWhatsAppEnabled = updated.newBookingWhatsApp;
+    updated.customerEmailEnabled = updated.confirmedRideEmail;
+    updated.customerWhatsAppEnabled = updated.confirmedRideWhatsApp;
 
     db.prepare(`
       INSERT INTO settings(key, value) VALUES('notification_settings', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run(JSON.stringify(updated));
+
+    // Keep primary recipients in sync when adminEmail/adminWhatsApp explicitly supplied
+    const now = new Date().toISOString();
+    if (req.body.adminEmail !== undefined && adminEmail) {
+      db.prepare('UPDATE notification_recipients SET is_primary = 0 WHERE channel = \'email\'').run();
+      db.prepare(`
+        INSERT INTO notification_recipients (channel, address, label, enabled, is_primary, events_json, created_at, updated_at)
+        VALUES ('email', ?, 'Primary Owner', 1, 1, '["new_booking","failed_alert"]', ?, ?)
+        ON CONFLICT(channel, address) DO UPDATE SET is_primary = 1, enabled = 1, updated_at = excluded.updated_at
+      `).run(adminEmail.toLowerCase(), now, now);
+    }
+    if (req.body.adminWhatsApp !== undefined && formattedWa) {
+      db.prepare('UPDATE notification_recipients SET is_primary = 0 WHERE channel = \'whatsapp\'').run();
+      db.prepare(`
+        INSERT INTO notification_recipients (channel, address, label, enabled, is_primary, events_json, created_at, updated_at)
+        VALUES ('whatsapp', ?, 'Primary Owner', 1, 1, '["new_booking","failed_alert"]', ?, ?)
+        ON CONFLICT(channel, address) DO UPDATE SET is_primary = 1, enabled = 1, updated_at = excluded.updated_at
+      `).run(formattedWa, now, now);
+    }
 
     return res.json({ ok: true, settings: updated });
   });
@@ -1436,8 +1786,9 @@ function createApp(options = {}) {
       dropoff: 'Delhi Airport T3',
       pickup_date: new Date().toISOString().slice(0, 10),
       pickup_time: '10:00',
-      trip_type: 'One-way',
+      trip_type: 'One Way',
       car_category: 'Sedan',
+      passenger_count: 2,
       estimated_fare: 3199,
       payment_method: 'Cash'
     };
@@ -1682,6 +2033,7 @@ if (require.main === module) {
 module.exports = {
   createApp,
   isValidIndianMobile,
+  isValidBookingPhone,
   isValidEmail,
   canonicalPhone
 };

@@ -28,10 +28,18 @@ function esc(v) {
   }[c]));
 }
 
-function isValidIndianMobileClient(val) {
+function isValidBookingPhoneClient(val) {
   const raw = String(val || '').trim();
-  if (!/^\+?[0-9\s()-]{10,18}$/.test(raw)) return false;
+  if (!raw) return false;
   const digits = raw.replace(/\D/g, '');
+  if (raw.startsWith('+')) {
+    const compact = raw.replace(/[\s()-]/g, '');
+    if (compact.startsWith('+91')) {
+      return digits.length === 12 && /^[6-9]\d{9}$/.test(digits.slice(2));
+    }
+    return /^\+[1-9]\d{7,14}$/.test(compact);
+  }
+  if (!/^[0-9\s()-]{10,16}$/.test(raw)) return false;
   if (digits.length === 10) return /^[6-9]\d{9}$/.test(digits);
   if (digits.length === 11 && digits.startsWith('0')) return /^[6-9]\d{9}$/.test(digits.slice(1));
   if (digits.length === 12 && digits.startsWith('91')) return /^[6-9]\d{9}$/.test(digits.slice(2));
@@ -51,32 +59,364 @@ document.querySelectorAll('nav a').forEach(a => {
   });
 });
 
+// Date defaults & past-date prevention
 const dateInput = $('#pickupDate');
-const localToday = new Date();
-function refreshMinDate() {
-  if (!dateInput) return;
+const returnDateInput = $('#returnDate');
+function todayIso() {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
-  dateInput.min = `${y}-${m}-${d}`;
+  return `${y}-${m}-${d}`;
+}
+function refreshMinDate() {
+  const minDay = todayIso();
+  if (dateInput) {
+    dateInput.min = minDay;
+    if (!dateInput.value) dateInput.value = minDay;
+  }
+  if (returnDateInput) {
+    returnDateInput.min = (dateInput?.value && dateInput.value >= minDay) ? dateInput.value : minDay;
+  }
 }
 refreshMinDate();
 
+dateInput?.addEventListener('change', () => {
+  if (returnDateInput) {
+    returnDateInput.min = dateInput.value || todayIso();
+    if (returnDateInput.value && returnDateInput.value < returnDateInput.min) {
+      returnDateInput.value = returnDateInput.min;
+    }
+  }
+});
+
+// ====================================================
+// 3-STEP BOOKING WIZARD STATE
+// ====================================================
 let publicData = {};
-let vehicleLimits = { Sedan: 4, SUV: 6, XUV: 7, Premium: 4 };
+let vehicleLimits = { Hatchback: 4, Sedan: 4, SUV: 6, XUV: 7, 'Premium SUV': 6, Premium: 4 };
+let currentStep = 1;
+let maxReachedStep = 1;
+let fleetCars = [];
+let lastEstimateData = null;
+let selectedCar = null;
 let localReviews = [];
 try {
   localReviews = JSON.parse(localStorage.getItem('northride_user_reviews') || '[]');
 } catch {}
 
+function setFieldErr(id, msg) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = msg || '';
+}
+
+function clearAllErrors() {
+  ['errPickup', 'errDropoff', 'errPickupDate', 'errReturnDate', 'errPickupTime', 'errVehicle', 'errName', 'errPhone', 'errEmail', 'errPassengers', 'errConsent']
+    .forEach(id => setFieldErr(id, ''));
+}
+
+function goToStep(stepNum) {
+  currentStep = stepNum;
+  if (stepNum > maxReachedStep) maxReachedStep = stepNum;
+
+  $$('.wizard-pane').forEach(pane => {
+    const isActive = Number(pane.dataset.step) === stepNum;
+    pane.hidden = !isActive;
+    pane.classList.toggle('active', isActive);
+  });
+
+  $$('.wizard-step').forEach(btn => {
+    const n = Number(btn.dataset.stepNav);
+    btn.classList.toggle('active', n === stepNum);
+    btn.classList.toggle('done', n < stepNum);
+    btn.disabled = n > maxReachedStep;
+  });
+
+  if (stepNum === 2) {
+    renderWizardFleet();
+    refreshFareEstimate();
+  }
+  if (stepNum === 3) {
+    syncPassengerLimit();
+    populateTripSummary();
+  }
+
+  const bookingSection = $('#booking');
+  if (bookingSection && stepNum > 1) {
+    const top = bookingSection.getBoundingClientRect().top + window.scrollY - 82;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  }
+}
+
+$$('.wizard-step').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const target = Number(btn.dataset.stepNav);
+    if (target <= maxReachedStep) goToStep(target);
+  });
+});
+
+$$('[data-jump-step]').forEach(btn => {
+  btn.addEventListener('click', () => goToStep(Number(btn.dataset.jumpStep)));
+});
+
+// Trip Type Pills
+function setTripType(type) {
+  const tripInput = $('#tripType');
+  if (tripInput) tripInput.value = type;
+  $$('.trip-pill').forEach(p => {
+    p.classList.toggle('active', p.dataset.tripType === type);
+  });
+  const isRound = type.toLowerCase().includes('round');
+  const retWrap = $('#returnDateWrap');
+  if (retWrap) {
+    retWrap.hidden = !isRound;
+    if (isRound && returnDateInput && !returnDateInput.value) {
+      returnDateInput.value = dateInput?.value || todayIso();
+    }
+  }
+  scheduleFareEstimate();
+}
+
+$$('.trip-pill').forEach(pill => {
+  pill.addEventListener('click', () => setTripType(pill.dataset.tripType));
+});
+
+// Swap Pickup & Drop
+$('#swapLocationsBtn')?.addEventListener('click', () => {
+  const p = $('#pickup');
+  const d = $('#dropoff');
+  if (!p || !d) return;
+  const tmp = p.value;
+  p.value = d.value;
+  d.value = tmp;
+  scheduleFareEstimate();
+});
+
+// Step 1 Validation
+function validateStep1() {
+  clearAllErrors();
+  let ok = true;
+  const pickup = ($('#pickup')?.value || '').trim();
+  const dropoff = ($('#dropoff')?.value || '').trim();
+  const pickupDate = ($('#pickupDate')?.value || '').trim();
+  const pickupTime = ($('#pickupTime')?.value || '').trim();
+  const tripType = $('#tripType')?.value || 'One Way';
+  const returnDate = ($('#returnDate')?.value || '').trim();
+
+  if (!pickup) { setFieldErr('errPickup', 'Please enter a pickup location.'); ok = false; }
+  if (!dropoff) { setFieldErr('errDropoff', 'Please enter a drop location.'); ok = false; }
+  if (!pickupDate) { setFieldErr('errPickupDate', 'Please select your journey date.'); ok = false; }
+  if (!pickupTime) { setFieldErr('errPickupTime', 'Please choose a pickup time.'); ok = false; }
+
+  if (pickupDate && pickupTime) {
+    const dt = new Date(`${pickupDate}T${pickupTime}:00+05:30`);
+    if (Number.isNaN(dt.getTime()) || dt < new Date(Date.now() - 15 * 60 * 1000)) {
+      setFieldErr('errPickupTime', 'Journey date & time cannot be in the past.');
+      ok = false;
+    }
+  } else if (pickupDate && pickupDate < todayIso()) {
+    setFieldErr('errPickupDate', 'Cannot select a past date.');
+    ok = false;
+  }
+
+  if (tripType.toLowerCase().includes('round')) {
+    if (!returnDate) {
+      setFieldErr('errReturnDate', 'Please select a return date for Round Trip.');
+      ok = false;
+    } else if (returnDate < pickupDate) {
+      setFieldErr('errReturnDate', 'Return date must be on or after journey date.');
+      ok = false;
+    }
+  }
+
+  return ok;
+}
+
+$('#step1NextBtn')?.addEventListener('click', () => {
+  if (validateStep1()) goToStep(2);
+});
+
+$('#step2BackBtn')?.addEventListener('click', () => goToStep(1));
+$('#step2NextBtn')?.addEventListener('click', () => {
+  setFieldErr('errVehicle', '');
+  if (!selectedCar && fleetCars.length > 0) {
+    selectCarCard(fleetCars[0]);
+  }
+  goToStep(3);
+});
+$('#step3BackBtn')?.addEventListener('click', () => goToStep(2));
+
+// Step 2: Fleet Cards & Breakdown
+function selectCarCard(car) {
+  if (!car) return;
+  selectedCar = car;
+  $('#carCategory').value = car.category || 'Sedan';
+  $('#selectedCarId').value = car.id || '';
+  $('#selectedCarName').value = car.name || '';
+
+  $$('.wizard-car-card').forEach(card => {
+    card.classList.toggle('selected', String(card.dataset.carId) === String(car.id));
+    const btn = card.querySelector('.select-ride-btn');
+    if (btn) {
+      btn.textContent = String(card.dataset.carId) === String(car.id) ? '✓ Selected' : 'Select Ride';
+    }
+  });
+
+  syncPassengerLimit();
+  updateBreakdownUI();
+}
+
+function renderWizardFleet() {
+  const grid = $('#wizardFleetGrid');
+  if (!grid) return;
+
+  if (!fleetCars.length) {
+    grid.innerHTML = '<div class="loading-card">No active vehicles available right now. Please call us for immediate dispatch.</div>';
+    return;
+  }
+
+  const estMap = new Map();
+  if (Array.isArray(lastEstimateData?.fleetEstimates)) {
+    lastEstimateData.fleetEstimates.forEach(fe => estMap.set(String(fe.carId), fe.estimate));
+  }
+
+  if (!selectedCar || !fleetCars.some(c => String(c.id) === String(selectedCar.id))) {
+    selectedCar = fleetCars[0];
+    $('#carCategory').value = selectedCar.category || 'Sedan';
+    $('#selectedCarId').value = selectedCar.id || '';
+    $('#selectedCarName').value = selectedCar.name || '';
+  }
+
+  grid.innerHTML = fleetCars.map(c => {
+    const est = estMap.get(String(c.id));
+    const isSel = selectedCar && String(selectedCar.id) === String(c.id);
+    const priceDisplay = est && !est.isOnRequest
+      ? est.displayFare
+      : (c.starting_fare ? `From ₹${Number(c.starting_fare).toLocaleString('en-IN')}` : 'On request');
+
+    return `
+      <article class="wizard-car-card ${isSel ? 'selected' : ''}" data-car-id="${esc(c.id)}">
+        <div class="wcar-img-wrap">
+          <img src="${esc(c.image_url)}" alt="${esc(c.name)}" loading="lazy" onerror="this.style.display='none'">
+          <span class="wcar-cat">${esc(c.category)}</span>
+          <span class="wcar-avail">Available</span>
+        </div>
+        <div class="wcar-body">
+          <h4>${esc(c.name)}</h4>
+          <p class="wcar-desc">${esc(c.description || '')}</p>
+          <div class="car-specs">
+            <span class="car-spec-pill">👥 ${Number(c.seating_capacity) || 4} Seats</span>
+            <span class="car-spec-pill">🧳 ${esc(c.luggage_capacity || '2 Large Bags')}</span>
+            <span class="car-spec-pill">❄ ${esc(c.ac_details || 'Full AC')}</span>
+          </div>
+          <div class="wcar-foot">
+            <div class="wcar-price">
+              <small>Est. Fare</small>
+              <strong>${esc(priceDisplay)}</strong>
+            </div>
+            <button type="button" class="btn btn-forest select-ride-btn" data-pick-car="${esc(c.id)}">
+              ${isSel ? '✓ Selected' : 'Select Ride'}
+            </button>
+          </div>
+        </div>
+      </article>
+    `;
+  }).join('');
+
+  grid.querySelectorAll('[data-pick-car]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const car = fleetCars.find(x => String(x.id) === String(btn.dataset.pickCar));
+      if (car) selectCarCard(car);
+    });
+  });
+
+  grid.querySelectorAll('.wizard-car-card').forEach(card => {
+    card.addEventListener('click', () => {
+      const car = fleetCars.find(x => String(x.id) === String(card.dataset.carId));
+      if (car) selectCarCard(car);
+    });
+  });
+
+  updateBreakdownUI();
+}
+
+function getSelectedEstimate() {
+  if (!lastEstimateData) return null;
+  if (selectedCar && Array.isArray(lastEstimateData.fleetEstimates)) {
+    const found = lastEstimateData.fleetEstimates.find(fe => String(fe.carId) === String(selectedCar.id));
+    if (found?.estimate) return found.estimate;
+  }
+  return lastEstimateData;
+}
+
+function updateBreakdownUI() {
+  const valEl = $('#fareEstimateValue');
+  const metaEl = $('#fareEstimateMeta');
+  const distEl = $('#bdDistance');
+  const baseEl = $('#bdBaseFare');
+  const perKmEl = $('#bdPerKm');
+  if (!valEl) return;
+
+  const est = getSelectedEstimate();
+  if (!est) {
+    valEl.textContent = 'Calculating estimate…';
+    return;
+  }
+
+  const carLabel = selectedCar ? `${selectedCar.name} (${selectedCar.category})` : ($('#carCategory')?.value || 'Sedan');
+  if (est.isOnRequest) {
+    valEl.textContent = `${est.displayFare || 'On request'} — ${carLabel}`;
+    if (distEl) distEl.textContent = est.estimatedDistanceKm ? `~${est.estimatedDistanceKm} km` : 'To be confirmed';
+    if (baseEl) baseEl.textContent = 'On request';
+    if (perKmEl) perKmEl.textContent = est.breakdown?.perKmRateNote || 'Confirmed before dispatch';
+    if (metaEl) metaEl.textContent = est.breakdown?.note || 'Our team will confirm the final fare before dispatch.';
+  } else {
+    valEl.textContent = `${est.displayFare} — ${carLabel}`;
+    if (distEl) distEl.textContent = est.estimatedDistanceKm ? `~${est.estimatedDistanceKm} km` : 'Standard route';
+    if (baseEl) baseEl.textContent = est.displayFare;
+    if (perKmEl) perKmEl.textContent = est.breakdown?.perKmRateNote || 'Per category rate beyond allowance';
+    if (metaEl) metaEl.textContent = `${est.breakdown?.note || 'Indicative estimate'}. Final fare confirmed by NorthRide Cabs before dispatch.`;
+  }
+}
+
+let fareEstimateTimer = null;
+async function refreshFareEstimate() {
+  const pickup = ($('#pickup')?.value || '').trim();
+  const dropoff = ($('#dropoff')?.value || '').trim();
+  const tripType = $('#tripType')?.value || 'One Way';
+  const carCategory = $('#carCategory')?.value || 'Sedan';
+  const returnDate = ($('#returnDate')?.value || '').trim();
+
+  if (!dropoff) return;
+
+  try {
+    lastEstimateData = await api('/api/fare-estimate', {
+      method: 'POST',
+      body: JSON.stringify({ pickup, dropoff, tripType, carCategory, returnDate })
+    });
+    if (currentStep === 2) renderWizardFleet();
+    else updateBreakdownUI();
+    if (currentStep === 3) populateTripSummary();
+  } catch {
+    updateBreakdownUI();
+  }
+}
+
+function scheduleFareEstimate() {
+  if (fareEstimateTimer) clearTimeout(fareEstimateTimer);
+  fareEstimateTimer = setTimeout(refreshFareEstimate, 250);
+}
+
+$('#pickup')?.addEventListener('input', scheduleFareEstimate);
+$('#dropoff')?.addEventListener('input', scheduleFareEstimate);
+
 function syncPassengerLimit() {
-  const carSel = $('#carCategory');
   const paxSel = $('#passengerCount');
   const paxHint = $('#passengerHint');
-  if (!carSel || !paxSel) return;
-  const cat = carSel.value || 'Sedan';
-  const max = Number(vehicleLimits[cat] || 4);
+  if (!paxSel) return;
+  const cat = $('#carCategory')?.value || 'Sedan';
+  const max = selectedCar ? Number(selectedCar.seating_capacity || vehicleLimits[cat] || 4) : Number(vehicleLimits[cat] || 4);
   const current = Math.min(Number(paxSel.value || 1), max);
 
   paxSel.innerHTML = '';
@@ -88,58 +428,27 @@ function syncPassengerLimit() {
     paxSel.appendChild(opt);
   }
   if (paxHint) {
-    paxHint.textContent = `Max ${max} for ${cat}`;
+    paxHint.textContent = `Max ${max} for ${selectedCar?.name || cat}`;
   }
 }
 
-let fareEstimateTimer = null;
-async function refreshFareEstimate() {
-  const valEl = $('#fareEstimateValue');
-  const metaEl = $('#fareEstimateMeta');
-  if (!valEl || !metaEl) return;
-
+function populateTripSummary() {
+  const est = getSelectedEstimate();
+  const tripType = $('#tripType')?.value || 'One Way';
   const pickup = ($('#pickup')?.value || '').trim();
   const dropoff = ($('#dropoff')?.value || '').trim();
-  const tripType = $('#tripType')?.value || 'One-way';
-  const carCategory = $('#carCategory')?.value || 'Sedan';
+  const pDate = $('#pickupDate')?.value || '';
+  const rDate = $('#returnDate')?.value || '';
+  const pTime = $('#pickupTime')?.value || '';
 
-  if (!dropoff) {
-    valEl.textContent = 'Enter drop location for estimate';
-    metaEl.textContent = 'Final fare is confirmed by NorthRide Cabs before dispatch. Toll, parking, state taxes & night charges (if applicable) are extra at actuals.';
-    return;
-  }
-
-  try {
-    const est = await api('/api/fare-estimate', {
-      method: 'POST',
-      body: JSON.stringify({ pickup, dropoff, tripType, carCategory })
-    });
-    if (est.isOnRequest) {
-      valEl.textContent = est.displayFare || 'On request';
-      metaEl.textContent = est.breakdown?.note || 'Our team will confirm the final quote before dispatch.';
-    } else {
-      const distText = est.estimatedDistanceKm ? ` • ~${est.estimatedDistanceKm} km` : '';
-      valEl.textContent = `${est.displayFare} (${carCategory}${distText})`;
-      metaEl.textContent = `${est.breakdown?.note || 'Indicative estimate'}. Excludes tolls, parking, state taxes & night allowance at actuals.`;
-    }
-  } catch {
-    valEl.textContent = 'On request';
-  }
+  if ($('#sumTripType')) $('#sumTripType').textContent = tripType;
+  if ($('#sumRoute')) $('#sumRoute').textContent = `${pickup} → ${dropoff}`;
+  if ($('#sumSchedule')) $('#sumSchedule').textContent = `${pDate}${tripType.toLowerCase().includes('round') && rDate ? ` (Return ${rDate})` : ''} at ${pTime}`;
+  if ($('#sumVehicle')) $('#sumVehicle').textContent = selectedCar ? `${selectedCar.name} (${selectedCar.category})` : ($('#carCategory')?.value || 'Sedan');
+  if ($('#sumFare')) $('#sumFare').textContent = est && !est.isOnRequest ? `${est.displayFare} (Indicative)` : 'On request';
 }
 
-function scheduleFareEstimate() {
-  if (fareEstimateTimer) clearTimeout(fareEstimateTimer);
-  fareEstimateTimer = setTimeout(refreshFareEstimate, 260);
-}
-
-$('#carCategory')?.addEventListener('change', () => {
-  syncPassengerLimit();
-  scheduleFareEstimate();
-});
-$('#tripType')?.addEventListener('change', scheduleFareEstimate);
-$('#pickup')?.addEventListener('input', scheduleFareEstimate);
-$('#dropoff')?.addEventListener('input', scheduleFareEstimate);
-
+// Reviews UI
 function updateReviewUI(summary, reviewsList) {
   const reviewCount = document.querySelector('#reviewCount');
   const reviewScore = document.querySelector('.reviews-score');
@@ -203,18 +512,16 @@ function updateReviewUI(summary, reviewsList) {
       reviewsGrid.innerHTML = list.map(r => `
         <article class="review-card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <div class="review-stars" aria-label="${Number(r.rating) || 5} stars" style="color:#EAB308;font-size:18px">
+            <div class="review-stars" aria-label="${Number(r.rating) || 5} stars">
               ${'★'.repeat(Math.min(5, Math.max(1, Number(r.rating) || 5)))}${'☆'.repeat(5 - Math.min(5, Math.max(1, Number(r.rating) || 5)))}
             </div>
             ${r.route ? `<span class="review-route-badge">📍 ${esc(r.route)}</span>` : ''}
           </div>
-          <h3 style="margin:4px 0 8px;font-size:16px;color:#0F172A">${esc(r.name)}</h3>
-          <p style="color:#475569;line-height:1.6;font-size:14px;margin-bottom:12px;flex:1">${esc(r.message)}</p>
-          <div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid #F1F5F9">
-            <span style="display:inline-flex;align-items:center;gap:4px;color:#15803D;font-size:11.5px;font-weight:700;background:#DCFCE7;border:1px solid #86EFAC;padding:2px 8px;border-radius:12px">
-              ✓ Verified Rider
-            </span>
-            <small style="color:#94A3B8;font-size:12px">${esc(new Date(r.created_at || Date.now()).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' }))}</small>
+          <h3>${esc(r.name)}</h3>
+          <p>${esc(r.message)}</p>
+          <div class="review-foot">
+            <span class="review-verified-pill">✓ Verified Rider</span>
+            <small>${esc(new Date(r.created_at || Date.now()).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' }))}</small>
           </div>
         </article>
       `).join('');
@@ -250,12 +557,19 @@ function updateFarePrices(farePrices) {
 async function loadPublic() {
   try {
     publicData = await api('/api/public-data');
-    if (publicData.vehicleLimits) {
-      vehicleLimits = publicData.vehicleLimits;
+    if (publicData.vehicleLimits) vehicleLimits = publicData.vehicleLimits;
+    fleetCars = Array.isArray(publicData.cars) ? publicData.cars : [];
+    if (fleetCars.length && !selectedCar) {
+      selectedCar = fleetCars[0];
+      $('#carCategory').value = selectedCar.category || 'Sedan';
+      $('#selectedCarId').value = selectedCar.id || '';
+      $('#selectedCarName').value = selectedCar.name || '';
     }
+
     syncPassengerLimit();
     updateReviewUI(publicData.reviewSummary, publicData.reviews);
     updateFarePrices(publicData.farePrices);
+    renderWizardFleet();
 
     const paySelect = $('#paymentMethod');
     if (paySelect && Array.isArray(publicData.payments)) {
@@ -264,7 +578,9 @@ async function loadPublic() {
         publicData.payments.map(p =>
           `<option value="${esc(p.name)}" data-details="${esc(p.details || '')}">${esc(p.name)}</option>`
         ).join('');
-
+      if (publicData.payments.length > 0 && !paySelect.value) {
+        paySelect.value = publicData.payments[0].name;
+      }
       paySelect.addEventListener('change', () => {
         const hint = $('#paymentHint');
         if (hint) hint.textContent = paySelect.selectedOptions[0]?.dataset.details || '';
@@ -273,8 +589,8 @@ async function loadPublic() {
 
     const gallery = $('#carGallery');
     if (gallery) {
-      gallery.innerHTML = (publicData.cars && publicData.cars.length)
-        ? publicData.cars.map(c => {
+      gallery.innerHTML = fleetCars.length
+        ? fleetCars.map(c => {
           const fareLine = c.starting_fare ? `<span class="car-spec-pill car-fare-pill">From ₹${Number(c.starting_fare).toLocaleString('en-IN')}</span>` : '';
           return `
           <article class="car-card">
@@ -287,7 +603,7 @@ async function loadPublic() {
             <div class="car-info">
               <div class="car-meta">
                 <span>${esc(c.category)}</span>
-                <span>ON REQUEST</span>
+                <span>AVAILABLE</span>
               </div>
               <h3>${esc(c.name)}</h3>
               <p>${esc(c.description)}</p>
@@ -297,23 +613,18 @@ async function loadPublic() {
                 <span class="car-spec-pill">❄ ${esc(c.ac_details || 'Full AC')}</span>
                 ${fareLine}
               </div>
-              <a class="car-book" href="#booking" data-select-car="${esc(c.category)}">
-                Request this car <span>&rarr;</span>
+              <a class="car-book" href="#booking" data-select-car-id="${esc(c.id)}">
+                Book this vehicle <span>&rarr;</span>
               </a>
             </div>
           </article>`;
         }).join('')
-        : '<p style="padding:20px;color:#475569">AC cabs available for local and outstation trips. Call us anytime.</p>';
+        : '<p style="padding:20px;color:#525852">AC cabs available for local and outstation trips. Call us anytime.</p>';
 
-      gallery.querySelectorAll('[data-select-car]').forEach(link => {
+      gallery.querySelectorAll('[data-select-car-id]').forEach(link => {
         link.addEventListener('click', () => {
-          const cat = link.dataset.selectCar;
-          const catSel = $('#carCategory');
-          if (catSel && cat) {
-            catSel.value = cat;
-            syncPassengerLimit();
-            scheduleFareEstimate();
-          }
+          const car = fleetCars.find(x => String(x.id) === String(link.dataset.selectCarId));
+          if (car) selectCarCard(car);
         });
       });
     }
@@ -323,10 +634,10 @@ async function loadPublic() {
         const route = link.dataset.fareRoute;
         if (route && route.includes(' to ')) {
           const parts = route.split(' to ');
-          const pickupInput = $('#pickup');
-          const dropInput = $('#dropoff');
-          if (pickupInput && parts[0]) pickupInput.value = parts[0].trim();
-          if (dropInput && parts[1]) dropInput.value = parts[1].trim();
+          if ($('#pickup') && parts[0]) $('#pickup').value = parts[0].trim();
+          if ($('#dropoff') && parts[1]) $('#dropoff').value = parts[1].trim();
+          setTripType('One Way');
+          goToStep(1);
           scheduleFareEstimate();
         }
       });
@@ -336,12 +647,19 @@ async function loadPublic() {
   }
 }
 
-// BOOKING SUBMISSION WITH VALIDATION, FARE SNAPSHOT & ANTI-DUPLICATE LOCK
+// ====================================================
+// STEP 3 SUBMISSION + DEDICATED SUCCESS SCREEN
+// ====================================================
 let isBookingSubmitting = false;
 $('#bookingForm')?.addEventListener('submit', async e => {
   e.preventDefault();
   if (isBookingSubmitting) return;
+  if (currentStep !== 3) {
+    if (validateStep1()) goToStep(currentStep === 1 ? 2 : 3);
+    return;
+  }
 
+  clearAllErrors();
   const btn = $('#submitBooking');
   const msg = $('#bookingMessage');
   const formEl = e.currentTarget;
@@ -349,52 +667,37 @@ $('#bookingForm')?.addEventListener('submit', async e => {
   const payload = Object.fromEntries(f.entries());
   payload.whatsappOptIn = Boolean($('#whatsappOptIn')?.checked);
   payload.passengerCount = Number(payload.passengerCount || 1);
+  if (payload.selectedCarId) payload.selectedCarId = Number(payload.selectedCarId);
 
-  const showFormError = (text) => {
-    msg.className = 'message error';
-    msg.style.background = '';
-    msg.style.border = '';
-    msg.style.color = '';
-    msg.textContent = text;
-    msg.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  };
-
-  // Client-side validation (preserves customer inputs on error)
+  let ok = true;
   if (!payload.name || payload.name.trim().length < 2) {
-    return showFormError('Please enter your full name.');
+    setFieldErr('errName', 'Please enter your full name.');
+    ok = false;
   }
-  if (!isValidIndianMobileClient(payload.phone)) {
-    return showFormError('Please enter a valid 10-digit Indian mobile number (e.g. +91 98765 43210).');
+  if (!isValidBookingPhoneClient(payload.phone)) {
+    setFieldErr('errPhone', 'Enter a valid 10-digit Indian mobile or +country code number.');
+    ok = false;
   }
   if (payload.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(payload.email.trim())) {
-    return showFormError('Please enter a valid email address or leave it blank.');
+    setFieldErr('errEmail', 'Enter a valid email address or leave blank.');
+    ok = false;
   }
-  if (!payload.pickup?.trim() || !payload.dropoff?.trim()) {
-    return showFormError('Please enter both pickup and drop locations.');
+  if (!payload.paymentMethod) {
+    msg.className = 'message error';
+    msg.textContent = 'Please select a payment preference.';
+    ok = false;
   }
-  if (!payload.pickupDate || !payload.pickupTime) {
-    return showFormError('Please select a valid pickup date and time.');
+  if (payload.preferredContactMethod === 'WhatsApp' && !payload.whatsappOptIn) {
+    setFieldErr('errConsent', 'Please tick the WhatsApp consent box or choose Phone Call as preferred contact.');
+    ok = false;
   }
-  const chosenDt = new Date(`${payload.pickupDate}T${payload.pickupTime}:00+05:30`);
-  if (Number.isNaN(chosenDt.getTime()) || chosenDt < new Date(Date.now() - 15 * 60 * 1000)) {
-    return showFormError('Pickup date and time cannot be in the past. Please choose a future time.');
-  }
-  const maxPax = Number(vehicleLimits[payload.carCategory] || 7);
-  if (payload.passengerCount < 1 || payload.passengerCount > maxPax) {
-    return showFormError(`Maximum ${maxPax} passengers allowed for ${payload.carCategory}.`);
-  }
+  if (!ok) return;
 
   isBookingSubmitting = true;
   btn.disabled = true;
-  btn.style.opacity = '0.65';
-  btn.style.cursor = 'not-allowed';
-  btn.innerHTML = '&#9203; Submitting booking request&hellip;';
-
+  btn.textContent = 'Submitting Request…';
   msg.className = 'message';
   msg.textContent = '';
-  msg.style.background = '';
-  msg.style.border = '';
-  msg.style.color = '';
 
   try {
     const d = await api('/api/bookings', {
@@ -406,71 +709,67 @@ $('#bookingForm')?.addEventListener('submit', async e => {
     const supportPhone = support.primaryPhone || '+91 98723 47745';
     const supportTel = supportPhone.replace(/[^\d+]/g, '');
     const waUrl = support.whatsappUrl
-      ? `${support.whatsappUrl}?text=${encodeURIComponent(`Hi NorthRide Cabs, my booking request reference is ${d.reference}.`)}`
+      ? `${support.whatsappUrl}?text=${encodeURIComponent(`Hi NorthRide Cabs, my booking reference is ${d.reference} (${payload.pickup} to ${payload.dropoff}).`)}`
       : '';
     const fareLine = d.displayFare || (d.estimatedFare ? `₹${Number(d.estimatedFare).toLocaleString('en-IN')}` : 'On request');
 
-    msg.className = d.isDuplicate ? 'message info' : 'message success';
-    msg.style.background = d.isDuplicate ? '#EFF6FF' : '#F0FDF4';
-    msg.style.border = d.isDuplicate ? '1.5px solid #93C5FD' : '1.5px solid #86EFAC';
-    msg.style.color = d.isDuplicate ? '#1E3A8A' : '#14532D';
+    const successScreen = $('#bookingSuccessScreen');
+    if (successScreen) {
+      formEl.hidden = true;
+      document.querySelector('.wizard-stepper').hidden = true;
+      successScreen.hidden = false;
+      successScreen.innerHTML = `
+        <span class="success-badge">PENDING ADMIN CONFIRMATION</span>
+        <h3>${d.isDuplicate ? 'BOOKING REQUEST ALREADY RECEIVED!' : 'BOOKING REQUEST RECEIVED!'}</h3>
+        <p class="success-lead">Your booking reference is <b class="ref-code">${esc(d.reference)}</b>.<br>
+        Your request is currently pending confirmation from NorthRide Cabs. We will contact you shortly.</p>
 
-    msg.innerHTML = `
-      <div class="booking-confirm-card">
-        <b class="confirm-title">${d.isDuplicate ? '&#9432; Booking Request Already Registered' : '&#10003; Booking Request Received'}</b>
-        <p class="confirm-copy">${esc(d.message || 'Your booking request has been received successfully. Your booking is pending confirmation from NorthRide Cabs. We will contact you shortly.')}</p>
         <div class="confirm-grid">
           <div><span>Booking Reference</span><b>${esc(d.reference)}</b></div>
-          <div><span>Request Status</span><b class="status-pill-pending">Pending Admin Confirmation</b></div>
+          <div><span>Status</span><b class="status-pill-pending">Pending Confirmation</b></div>
+          <div><span>Route</span><b>${esc(payload.pickup)} &rarr; ${esc(payload.dropoff)}</b></div>
+          <div><span>Schedule</span><b>${esc(payload.pickupDate)} at ${esc(payload.pickupTime)}</b></div>
+          <div><span>Vehicle</span><b>${esc(payload.selectedCarName || payload.carCategory)}</b></div>
           <div><span>Indicative Fare</span><b>${esc(fareLine)}</b></div>
-          <div><span>24x7 Support</span><b><a href="tel:${esc(supportTel)}">${esc(supportPhone)}</a></b></div>
         </div>
-        <p class="confirm-next"><b>Next Step:</b> Our booking desk will review availability, confirm your final fare, and call you shortly.</p>
+
+        <p class="confirm-next"><b>What happens next?</b> Our Chandigarh booking desk has been alerted and will review vehicle availability, confirm your final fare, and notify you via ${esc(payload.preferredContactMethod || 'phone/WhatsApp')}.</p>
+
         <div class="confirm-actions">
-          <a class="btn btn-dark" href="tel:${esc(supportTel)}">&#9742; Call Now</a>
-          ${waUrl ? `<a class="btn btn-whatsapp" href="${esc(waUrl)}" target="_blank" rel="noopener">WhatsApp Support</a>` : ''}
-          <button type="button" id="bookAnotherBtn" class="btn btn-outline">+ Request Another Cab</button>
+          <a class="btn btn-forest" href="tel:${esc(supportTel)}">&#9742; Call Now (${esc(supportPhone)})</a>
+          ${waUrl ? `<a class="btn btn-whatsapp" href="${esc(waUrl)}" target="_blank" rel="noopener">WhatsApp Contact</a>` : ''}
+          <button type="button" id="bookAnotherBtn" class="btn btn-outline-forest">Book Another Ride</button>
         </div>
-      </div>
-    `;
+      `;
 
-    formEl.reset();
-    $('#pickup').value = 'Chandigarh';
-    refreshMinDate();
-    syncPassengerLimit();
-    refreshFareEstimate();
+      $('#bookAnotherBtn')?.addEventListener('click', () => {
+        successScreen.hidden = true;
+        formEl.hidden = false;
+        document.querySelector('.wizard-stepper').hidden = false;
+        formEl.reset();
+        $('#pickup').value = 'Chandigarh';
+        refreshMinDate();
+        setTripType('One Way');
+        maxReachedStep = 1;
+        goToStep(1);
+        btn.disabled = false;
+        btn.textContent = 'Confirm Booking Request';
+      });
+    }
 
-    btn.disabled = true;
-    btn.innerHTML = '&#10003; Request Submitted';
-    btn.style.opacity = '0.7';
-    btn.style.cursor = 'default';
-
-    document.querySelector('#bookAnotherBtn')?.addEventListener('click', () => {
-      msg.className = 'message';
-      msg.textContent = '';
-      msg.style.background = '';
-      msg.style.border = '';
-      btn.disabled = false;
-      btn.innerHTML = 'Request a ride <span>&nearr;</span>';
-      btn.style.opacity = '1';
-      btn.style.cursor = 'pointer';
-      $('#dropoff')?.focus();
-    });
-
-    window.scrollTo({ top: $('#booking').offsetTop - 90, behavior: 'smooth' });
+    const top = $('#booking').getBoundingClientRect().top + window.scrollY - 82;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
   } catch (err) {
-    // Preserve all customer input on recoverable error
-    showFormError(err.message || 'Booking submission failed. Please try again or call our support number.');
+    msg.className = 'message error';
+    msg.textContent = err.message || 'Booking submission failed. Your details are preserved — please try again or call us.';
     btn.disabled = false;
-    btn.innerHTML = 'Request a ride <span>&nearr;</span>';
-    btn.style.opacity = '1';
-    btn.style.cursor = 'pointer';
+    btn.textContent = 'Confirm Booking Request';
   } finally {
-    setTimeout(() => { isBookingSubmitting = false; }, 2000);
+    setTimeout(() => { isBookingSubmitting = false; }, 1500);
   }
 });
 
-// REVIEWS: TOGGLE & SUBMIT
+// Reviews toggle & submit
 const writeReviewBtn = document.querySelector('#writeReviewBtn');
 const reviewForm = document.querySelector('#reviewForm');
 

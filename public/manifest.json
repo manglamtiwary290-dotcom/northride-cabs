@@ -1,11 +1,11 @@
 {
   "name": "NorthRide Cabs MT Chandigarh",
   "short_name": "NorthRide Cabs",
-  "description": "Top-rated 24x7 taxi service in Chandigarh, Mohali & Panchkula for airport transfers and outstation cabs.",
+  "description": "Reliable 24x7 taxi service in Chandigarh, Mohali & Panchkula for airport transfers and outstation cabs.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F8FAFC",
-  "theme_color": "#1D4ED8",
+  "background_color": "#F7F6F2",
+  "theme_color": "#174B3A",
   "icons": [
     {
       "src": "/favicon.png",
