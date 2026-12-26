@@ -448,7 +448,7 @@ test('TEST 4: Validation rules, SMS fallback on customer WA failure, and admin f
   }
 });
 
-test('TEST 5: 3-step wizard DOM, trending Indigo light palette, CSS hidden-input fix & SEO preservation', async () => {
+test('TEST 5: 3-step wizard DOM, Asian Paints luxury light palette, cache-busting & Chandigarh Taxi SEO', async () => {
   const env = setupTestServer();
   const server = env.ctx.app.listen(0);
   await new Promise(r => server.once('listening', r));
@@ -456,19 +456,21 @@ test('TEST 5: 3-step wizard DOM, trending Indigo light palette, CSS hidden-input
 
   try {
     const home = await (await fetch(`${baseUrl}/`)).text();
-    for (const marker of ['wizardStep1', 'wizardStep2', 'wizardStep3', 'wizard-stepper', 'bookingSuccessScreen', 'quick-route-chips', 'why-northride', 'application/ld+json', 'rel="canonical"']) {
+    for (const marker of ['wizardStep1', 'wizardStep2', 'wizardStep3', 'wizard-stepper', 'bookingSuccessScreen', 'quick-route-chips', 'why-northride', 'application/ld+json', 'rel="canonical"', 'Chandigarh Taxi Service', '/styles.css?v=']) {
       assert.ok(home.includes(marker), `Homepage missing expected marker: ${marker}`);
     }
 
     const admin = await (await fetch(`${baseUrl}/admin.html`)).text();
-    for (const marker of ['admin-shell', 'admin-sidebar', 'confirmRideModal', 'emailRecipientsList', 'waRecipientsList', 'alarmStatusBtn', 'testSoundBtn', 'enablePushAlertsBtn', 'liveAlarmBanner']) {
+    for (const marker of ['admin-shell', 'admin-sidebar', 'confirmRideModal', 'emailRecipientsList', 'waRecipientsList', 'alarmStatusBtn', 'testSoundBtn', 'enablePushAlertsBtn', 'liveAlarmBanner', '/styles.css?v=']) {
       assert.ok(admin.includes(marker), `Admin page missing expected marker: ${marker}`);
     }
 
-    const css = await (await fetch(`${baseUrl}/styles.css`)).text();
-    assert.ok(css.includes('#4F46E5'), 'CSS must include Royal Indigo #4F46E5');
-    assert.ok(css.includes('#FAFBFF'), 'CSS must include Pearl Alabaster #FAFBFF');
-    assert.ok(css.includes('#EEF2FF'), 'CSS must include Indigo Mist #EEF2FF');
+    const cssRes = await fetch(`${baseUrl}/styles.css`);
+    assert.ok((cssRes.headers.get('cache-control') || '').includes('no-cache'), '/styles.css must send no-cache header');
+    const css = await cssRes.text();
+    assert.ok(css.includes('#6D3B5E'), 'CSS must include Asian Paints Cardinal #6D3B5E');
+    assert.ok(css.includes('#FAF8F5'), 'CSS must include Faded Parchment #FAF8F5');
+    assert.ok(css.includes('#EEF1EB'), 'CSS must include Asian Paints Moonlit Silk #EEF1EB');
     assert.ok(css.includes('#059669'), 'CSS must include Emerald #059669');
     assert.ok(css.includes('input[type="hidden"]'), 'CSS must explicitly hide hidden inputs');
     assert.ok(!css.toLowerCase().includes('#174b3a'), 'Rejected Forest Green #174B3A must not remain in CSS');

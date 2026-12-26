@@ -477,6 +477,9 @@ function createApp(options = {}) {
   app.use(express.static(publicDir, {
     maxAge: isProduction ? '1d' : 0,
     setHeaders: (res, filePath) => {
+      if (filePath.endsWith('.html') || filePath.endsWith('.css') || filePath.endsWith('.js')) {
+        res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      }
       if (filePath.endsWith('sitemap.xml')) {
         res.setHeader('Content-Type', 'application/xml; charset=utf-8');
       } else if (filePath.endsWith('robots.txt')) {
