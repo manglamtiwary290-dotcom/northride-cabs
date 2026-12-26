@@ -5683,3 +5683,291 @@ input[type="hidden"] {
 .booking-form#bookingForm .field[hidden] {
   display: none !important;
 }
+
+
+
+/* =========================================
+   PRECISION 1-STEP BOOKING CARD POLISH
+   Flush 2/3-col schedule, 4-col customer row,
+   zero dead vertical space & matched buttons
+   ========================================= */
+
+.field-error:empty,
+.field-hint:empty {
+  display: none !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.booking-form#bookingForm.instant-booking-form label:not(.consent-check) {
+  margin: 0 0 6px !important;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.8px !important;
+  color: #334155 !important;
+}
+
+.booking-form#bookingForm.instant-booking-form input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
+.booking-form#bookingForm.instant-booking-form select {
+  min-height: 50px !important;
+  height: 50px !important;
+  padding: 11px 14px !important;
+  border-radius: 12px !important;
+  border: 1.5px solid #CBD5E1 !important;
+  font-size: 14.5px !important;
+  background-color: #FFFFFF !important;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04) !important;
+}
+
+.booking-form#bookingForm.instant-booking-form .route-swap-grid {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr) !important;
+  gap: 12px !important;
+  align-items: start !important;
+  margin-bottom: 16px !important;
+}
+
+.booking-form#bookingForm.instant-booking-form .swap-locations-btn {
+  margin-top: 23px !important;
+  width: 44px !important;
+  height: 50px !important;
+  min-height: 50px !important;
+  border-radius: 12px !important;
+  border: 1.5px solid #BFDBFE !important;
+  background: #EFF6FF !important;
+  color: #1D4ED8 !important;
+  font-size: 18px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+.booking-form#bookingForm.instant-booking-form .swap-locations-btn:hover {
+  background: #1D4ED8 !important;
+  color: #FFFFFF !important;
+  transform: rotate(180deg) !important;
+}
+
+/* Flush 2-col default, 3-col ONLY when Round Trip is selected */
+.booking-schedule-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.booking-schedule-grid.has-return {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* Polished Cab Selector Tiles */
+.instant-cab-section {
+  margin: 0 0 18px !important;
+}
+.instant-fleet-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.instant-car-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  border: 1.5px solid #E2E8F0;
+  background: #FFFFFF;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+  transition: all 0.16s ease;
+}
+.instant-car-tile img {
+  width: 68px;
+  height: 46px;
+  object-fit: cover;
+  border-radius: 9px;
+  flex: 0 0 68px;
+  background: #E2E8F0;
+}
+.instant-car-tile .ict-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.instant-car-tile .ict-body strong {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #0F172A;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.instant-car-tile .ict-body small {
+  font-size: 11px;
+  color: #64748B;
+  font-weight: 600;
+}
+.instant-car-tile .ict-price {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #1D4ED8;
+  white-space: nowrap;
+}
+.instant-car-tile .ict-price.ict-spec-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #475569;
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+.instant-car-tile .ict-price.has-fare {
+  font-size: 13.5px;
+  color: #1D4ED8;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+.instant-car-tile.selected .ict-price.has-fare {
+  color: #B45309;
+  background: #FFFBEB;
+  border-color: #FDE68A;
+}
+.instant-car-tile.selected .ict-price.ict-spec-tag {
+  color: #1D4ED8;
+  background: #FFFFFF;
+  border-color: #BFDBFE;
+}
+.ict-check {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.16s ease;
+}
+.instant-car-tile.selected .ict-check {
+  background: #1D4ED8;
+  border-color: #1D4ED8;
+}
+
+/* Single Razor-Sharp 4-Column Customer Details Row */
+.instant-customer-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 1.25fr 0.85fr 0.95fr;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+/* Compact Footer Bar: Consent + Matched Buttons */
+.instant-footer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #E2E8F0;
+}
+.instant-consent-inline {
+  flex: 1 1 280px;
+}
+.instant-consent-inline .legal-inline {
+  margin: 4px 0 0 32px;
+  font-size: 11.5px;
+  color: #64748B;
+}
+.instant-footer-bar .instant-submit-row {
+  margin-top: 0 !important;
+  flex: 0 1 auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.booking-form#bookingForm.instant-booking-form #submitBooking,
+.instant-footer-bar .btn-outline-forest {
+  min-height: 52px !important;
+  height: 52px !important;
+  padding: 0 24px !important;
+  border-radius: 13px !important;
+  font-size: 14.5px !important;
+  font-weight: 800 !important;
+  white-space: nowrap !important;
+  box-sizing: border-box !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+.booking-form#bookingForm.instant-booking-form #submitBooking {
+  flex: 0 0 auto !important;
+  min-width: 210px !important;
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%) !important;
+  border: 1px solid rgba(245, 158, 11, 0.35) !important;
+  box-shadow: 0 10px 24px rgba(29, 78, 216, 0.28) !important;
+}
+
+@media (max-width: 960px) {
+  .instant-fleet-strip {
+    grid-template-columns: 1fr;
+  }
+  .instant-customer-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .instant-footer-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .instant-footer-bar .instant-submit-row {
+    width: 100%;
+  }
+  .instant-footer-bar .instant-submit-row .btn {
+    flex: 1 1 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .booking-form#bookingForm.instant-booking-form .route-swap-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .booking-form#bookingForm.instant-booking-form .swap-locations-btn {
+    margin: 0 auto !important;
+    width: 44px !important;
+    height: 40px !important;
+    min-height: 40px !important;
+    transform: rotate(90deg) !important;
+  }
+  .booking-schedule-grid,
+  .booking-schedule-grid.has-return,
+  .instant-customer-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .instant-footer-bar .instant-submit-row {
+    flex-direction: column-reverse;
+  }
+  .instant-footer-bar .instant-submit-row .btn,
+  .booking-form#bookingForm.instant-booking-form #submitBooking {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+}
+
+/* Keep Universal [hidden] guard LAST */
+[hidden],
+.instant-fare-bar[hidden],
+.field-hint[hidden],
+.booking-form#bookingForm.instant-booking-form[hidden],
+.booking-form#bookingForm .field[hidden] {
+  display: none !important;
+}

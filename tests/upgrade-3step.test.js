@@ -456,14 +456,17 @@ test('TEST 5: Instant 1-step booking DOM, duplicate route boxes removed, Royal B
 
   try {
     const home = await (await fetch(`${baseUrl}/`)).text();
-    for (const marker of ['instant-booking-form', 'instantFleetStrip', 'bookingSuccessScreen', 'why-northride', 'application/ld+json', 'rel="canonical"', 'Chandigarh Taxi Service', '/styles.css?v=20260420', 'One Way', 'Round Trip', 'Local Rental', 'Airport Transfer', 'Outstation']) {
+    for (const marker of ['instant-booking-form', 'bookingScheduleGrid', 'instant-customer-grid', 'instantFleetStrip', 'bookingSuccessScreen', 'why-northride', 'application/ld+json', 'rel="canonical"', 'Chandigarh Taxi Service', '/styles.css?v=20260421', 'One Way', 'Round Trip', 'Local Rental', 'Airport Transfer', 'Outstation']) {
       assert.ok(home.includes(marker), `Homepage missing expected marker: ${marker}`);
     }
     assert.ok(!home.includes('quick-routes-wrap'), 'Duplicate Popular Routes box must be removed from #booking');
     assert.ok(!home.includes('wizard-stepper'), 'Multi-step stepper must be removed for instant 1-step booking');
 
+    const appJs = await (await fetch(`${baseUrl}/app.js`)).text();
+    assert.ok(!appJs.includes('Est. on route'), 'Stale "Est. on route" label must not appear in app.js');
+
     const admin = await (await fetch(`${baseUrl}/admin.html`)).text();
-    for (const marker of ['admin-shell', 'admin-sidebar', 'confirmRideModal', 'emailSenderConfigForm', 'testAllEmailsBtn', 'emailRecipientsList', 'waRecipientsList', 'alarmStatusBtn', 'testSoundBtn', 'enablePushAlertsBtn', 'liveAlarmBanner', '/styles.css?v=20260420']) {
+    for (const marker of ['admin-shell', 'admin-sidebar', 'confirmRideModal', 'emailSenderConfigForm', 'testAllEmailsBtn', 'emailRecipientsList', 'waRecipientsList', 'alarmStatusBtn', 'testSoundBtn', 'enablePushAlertsBtn', 'liveAlarmBanner', '/styles.css?v=20260421']) {
       assert.ok(admin.includes(marker), `Admin page missing expected marker: ${marker}`);
     }
 
@@ -474,6 +477,8 @@ test('TEST 5: Instant 1-step booking DOM, duplicate route boxes removed, Royal B
     assert.ok(css.includes('#F59E0B'), 'CSS must include Amber Gold #F59E0B');
     assert.ok(css.includes('#059669'), 'CSS must include Emerald #059669');
     assert.ok(css.includes('.instant-car-tile'), 'CSS must style instant cab selector tiles');
+    assert.ok(css.includes('.booking-schedule-grid.has-return'), 'CSS must switch schedule grid to 3 cols only on Round Trip');
+    assert.ok(css.includes('.field-error:empty'), 'CSS must collapse empty error slots');
     assert.ok(css.includes('input[type="hidden"]'), 'CSS must explicitly hide hidden inputs');
     assert.ok(css.includes('.admin-login-shell[hidden]'), 'CSS must hide login panel when [hidden]');
     assert.ok(!css.toLowerCase().includes('#6d3b5e'), 'Old Cardinal Plum #6D3B5E must not remain in CSS');

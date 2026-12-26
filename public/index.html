@@ -229,7 +229,7 @@
   <link rel="dns-prefetch" href="https://images.unsplash.com">
   <link rel="dns-prefetch" href="https://www.googletagmanager.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20260420">
+  <link rel="stylesheet" href="/styles.css?v=20260421">
 </head>
 
 <body>
@@ -536,8 +536,8 @@
           </div>
         </div>
 
-        <!-- 3. DATE & TIME -->
-        <div class="wizard-grid-3">
+        <!-- 3. DATE & TIME (2 equal columns by default; 3 columns on Round Trip) -->
+        <div class="booking-schedule-grid" id="bookingScheduleGrid">
           <div class="field">
             <label for="pickupDate">JOURNEY DATE *</label>
             <input id="pickupDate" name="pickupDate" type="date" required>
@@ -565,20 +565,20 @@
           </div>
         </div>
 
-        <!-- LIVE FARE BAR -->
-        <div class="fare-estimate-box instant-fare-bar" id="fareEstimateBox" aria-live="polite">
+        <!-- LIVE FARE BAR (Shown cleanly once drop location or Local Rental is selected) -->
+        <div class="fare-estimate-box instant-fare-bar" id="fareEstimateBox" aria-live="polite" hidden>
           <div class="fare-estimate-head">
             <div>
               <span class="fare-est-kicker">LIVE INDICATIVE FARE</span>
-              <strong id="fareEstimateValue">Enter drop location to see instant fare</strong>
+              <strong id="fareEstimateValue"></strong>
             </div>
             <a href="/fare-policy" target="_blank" rel="noopener" class="fare-policy-link">Fare Policy &rarr;</a>
           </div>
           <p id="fareEstimateMeta" class="fare-est-meta">Tolls, parking &amp; state taxes extra at actuals. Final fare confirmed before dispatch.</p>
         </div>
 
-        <!-- 5. ESSENTIAL CUSTOMER DETAILS -->
-        <div class="wizard-grid-2 instant-details-grid">
+        <!-- 5. ESSENTIAL CUSTOMER DETAILS (Single Razor-Sharp Row on Desktop) -->
+        <div class="instant-customer-grid">
           <div class="field">
             <label for="name">FULL NAME *</label>
             <input id="name" name="name" autocomplete="name" placeholder="Enter your full name" required maxlength="100">
@@ -599,22 +599,22 @@
               <option value="3">3 Passengers</option>
               <option value="4">4 Passengers</option>
             </select>
-            <small id="passengerHint" class="field-hint">Max 4 for Sedan</small>
+            <small id="passengerHint" class="field-hint" hidden></small>
             <small class="field-error" id="errPassengers"></small>
           </div>
 
           <div class="field">
-            <label for="paymentMethod">PAYMENT PREFERENCE *</label>
+            <label for="paymentMethod">PAYMENT *</label>
             <select id="paymentMethod" name="paymentMethod" required>
               <option value="Cash">Cash</option>
             </select>
-            <small id="paymentHint" class="field-hint"></small>
+            <small id="paymentHint" class="field-hint" hidden></small>
           </div>
         </div>
 
-        <!-- OPTIONAL DETAILS DRAWER (Keeps form ultra-clean!) -->
+        <!-- OPTIONAL DETAILS DRAWER -->
         <details class="optional-details-drawer">
-          <summary>+ Optional: Add Email, Contact Preference or Pickup Instructions</summary>
+          <summary>+ Add Email or Pickup Instructions (Optional)</summary>
           <div class="optional-drawer-body">
             <div class="wizard-grid-2">
               <div class="field">
@@ -638,21 +638,22 @@
           </div>
         </details>
 
-        <!-- CONSENT & INSTANT SUBMIT -->
-        <div class="consent-box">
-          <label class="consent-check" for="whatsappOptIn">
-            <input id="whatsappOptIn" name="whatsappOptIn" type="checkbox" checked>
-            <span>Send my booking status &amp; ride confirmation on WhatsApp.</span>
-          </label>
-          <p class="legal-inline">By booking, you agree to our <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a>, <a href="/terms" target="_blank" rel="noopener">Terms</a> &amp; <a href="/cancellation-policy" target="_blank" rel="noopener">Cancellation Policy</a>.</p>
-          <small class="field-error" id="errConsent"></small>
-        </div>
-
         <div id="bookingMessage" class="message" role="status" aria-live="polite"></div>
 
-        <div class="instant-submit-row">
-          <a class="btn btn-outline-forest" href="tel:+919872347745">&#9742; Call +91 98723 47745</a>
-          <button class="btn btn-forest instant-submit-btn" type="submit" id="submitBooking">Book Ride Now &rarr;</button>
+        <!-- COMPACT FOOTER BAR: CONSENT + MATCHED ACTION BUTTONS -->
+        <div class="instant-footer-bar">
+          <div class="instant-consent-inline">
+            <label class="consent-check" for="whatsappOptIn">
+              <input id="whatsappOptIn" name="whatsappOptIn" type="checkbox" checked>
+              <span>Send booking updates &amp; confirmation on WhatsApp.</span>
+            </label>
+            <p class="legal-inline">Agreeing to <a href="/privacy-policy" target="_blank" rel="noopener">Privacy</a>, <a href="/terms" target="_blank" rel="noopener">Terms</a> &amp; <a href="/cancellation-policy" target="_blank" rel="noopener">Cancellation Policy</a>.</p>
+            <small class="field-error" id="errConsent"></small>
+          </div>
+          <div class="instant-submit-row">
+            <a class="btn btn-outline-forest" href="tel:+919872347745">&#9742; Call +91 98723 47745</a>
+            <button class="btn btn-forest instant-submit-btn" type="submit" id="submitBooking">Book Ride Now &rarr;</button>
+          </div>
         </div>
       </form>
 
@@ -1033,7 +1034,7 @@
     </div>
   </footer>
 
-  <script src="/app.js?v=20260420" defer></script>
+  <script src="/app.js?v=20260421" defer></script>
 </body>
 </html>
 

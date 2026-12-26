@@ -141,6 +141,8 @@ function setTripType(type) {
   const isRound = type.toLowerCase().includes('round');
   const isLocal = type.toLowerCase().includes('local');
   const retWrap = $('#returnDateWrap');
+  const schedGrid = $('#bookingScheduleGrid');
+  if (schedGrid) schedGrid.classList.toggle('has-return', isRound);
   if (retWrap) {
     retWrap.hidden = !isRound;
     if (isRound && returnDateInput && !returnDateInput.value) {
@@ -184,7 +186,10 @@ function selectCarTile(car) {
   if ($('#selectedCarName')) $('#selectedCarName').value = car.name || '';
 
   $$('.instant-car-tile').forEach(tile => {
-    tile.classList.toggle('selected', String(tile.dataset.carId) === String(car.id));
+    const isSel = String(tile.dataset.carId) === String(car.id);
+    tile.classList.toggle('selected', isSel);
+    const chk = tile.querySelector('.ict-check');
+    if (chk) chk.textContent = isSel ? '✓' : '';
   });
 
   syncPassengerLimit();
@@ -215,18 +220,22 @@ function renderInstantFleetStrip() {
   strip.innerHTML = fleetCars.map(c => {
     const est = estMap.get(String(c.id));
     const isSel = selectedCar && String(selectedCar.id) === String(c.id);
-    const priceDisplay = est && !est.isOnRequest
-      ? est.displayFare
-      : (c.starting_fare ? `From ₹${Number(c.starting_fare).toLocaleString('en-IN')}` : 'Est. on route');
+    const hasExactFare = Boolean(est && !est.isOnRequest && est.displayFare);
+    const rightBadge = hasExactFare
+      ? `<div class="ict-price has-fare">${esc(est.displayFare)}</div>`
+      : (c.starting_fare
+        ? `<div class="ict-price">From ₹${Number(c.starting_fare).toLocaleString('en-IN')}</div>`
+        : `<div class="ict-price ict-spec-tag">${esc(c.ac_details || 'Full AC')}</div>`);
 
     return `
       <button type="button" class="instant-car-tile ${isSel ? 'selected' : ''}" data-car-id="${esc(c.id)}">
         <img src="${esc(c.image_url)}" alt="${esc(c.name)}" loading="lazy" onerror="this.style.display='none'">
         <div class="ict-body">
           <strong>${esc(c.name)}</strong>
-          <small>${esc(c.category)} &bull; ${Number(c.seating_capacity) || 4} Seats</small>
+          <small>${Number(c.seating_capacity) || 4} Seats &bull; ${esc(c.luggage_capacity || '2 Bags')}</small>
         </div>
-        <div class="ict-price">${esc(priceDisplay)}</div>
+        ${rightBadge}
+        <span class="ict-check" aria-hidden="true">${isSel ? '✓' : ''}</span>
       </button>
     `;
   }).join('');
@@ -251,30 +260,36 @@ function getSelectedEstimate() {
 }
 
 function updateFareBarUI() {
+  const boxEl = $('#fareEstimateBox');
   const valEl = $('#fareEstimateValue');
   const metaEl = $('#fareEstimateMeta');
   if (!valEl) return;
 
+  const isLocal = ($('#tripType')?.value || '').toLowerCase().includes('local');
   const dropoff = ($('#dropoff')?.value || '').trim();
   const est = getSelectedEstimate();
   const carLabel = selectedCar ? `${selectedCar.name} (${selectedCar.category})` : ($('#carCategory')?.value || 'Sedan');
+  const defaultMeta = 'Tolls, parking & state taxes extra at actuals. Final fare confirmed before dispatch.';
 
-  if (!dropoff && !($('#tripType')?.value || '').toLowerCase().includes('local')) {
-    valEl.textContent = `Enter drop location to see live fare — ${carLabel}`;
+  if (!dropoff && !isLocal) {
+    if (boxEl) boxEl.hidden = true;
+    valEl.textContent = '';
+    if (metaEl) metaEl.textContent = defaultMeta;
     return;
   }
+
+  if (boxEl) boxEl.hidden = false;
   if (!est) {
     valEl.textContent = `Calculating live fare — ${carLabel}`;
-    return;
-  }
-  if (est.isOnRequest) {
+    if (metaEl) metaEl.textContent = defaultMeta;
+  } else if (est.isOnRequest) {
     valEl.textContent = `${est.displayFare || 'On request'} — ${carLabel}`;
     if (metaEl) metaEl.textContent = est.breakdown?.note || 'Our team will confirm the final fare before dispatch.';
   } else {
     valEl.textContent = `${est.displayFare} — ${carLabel}`;
     if (metaEl) {
       const dist = est.estimatedDistanceKm ? `~${est.estimatedDistanceKm} km • ` : '';
-      metaEl.textContent = `${dist}Tolls, parking & state taxes extra at actuals. Final fare confirmed before dispatch.`;
+      metaEl.textContent = `${dist}${defaultMeta}`;
     }
   }
 }
@@ -662,11 +677,13 @@ $('#bookingForm')?.addEventListener('submit', async e => {
         successScreen.hidden = true;
         formEl.hidden = false;
         formEl.reset();
+        lastEstimateData = null;
         if ($('#pickup')) $('#pickup').value = 'Chandigarh';
         refreshMinDate();
         if (timeInput) timeInput.value = defaultPickupTime();
         setTripType('One Way');
         renderInstantFleetStrip();
+        updateFareBarUI();
         btn.disabled = false;
         btn.textContent = 'Book Ride Now →';
       });
