@@ -597,6 +597,14 @@ function updateFarePrices(farePrices) {
       }
     }
   });
+  document.querySelectorAll('.route-chip[data-fare-key]').forEach(chip => {
+    const key = chip.dataset.fareKey;
+    const priceVal = Number(farePrices[key]);
+    const el = chip.querySelector('.rc-price');
+    if (el && Number.isFinite(priceVal) && priceVal > 0) {
+      el.textContent = '₹' + priceVal.toLocaleString('en-IN');
+    }
+  });
 }
 
 async function loadPublic() {

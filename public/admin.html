@@ -9,7 +9,7 @@
   <meta name="description" content="Secure internal administration desk for NorthRide Cabs MT.">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="shortcut icon" href="/favicon.ico">
-  <link rel="stylesheet" href="/styles.css?v=20260418">
+  <link rel="stylesheet" href="/styles.css?v=20260419">
 </head>
 <body class="admin-body enterprise-admin">
   <!-- LOGIN PANEL -->
@@ -27,13 +27,16 @@
       <form id="loginForm" class="admin-form" style="grid-template-columns:1fr">
         <div class="field">
           <label for="username">ADMIN USERNAME</label>
-          <input id="username" autocomplete="username" required>
+          <input id="username" autocomplete="username" placeholder="owner or admin" required>
         </div>
         <div class="field">
           <label for="password">PASSWORD</label>
-          <input id="password" type="password" autocomplete="current-password" required>
+          <div class="password-input-wrap">
+            <input id="password" type="password" autocomplete="current-password" placeholder="Enter admin password" required>
+            <button type="button" class="pw-toggle-btn" id="toggleLoginPwBtn" aria-label="Show or hide password">Show</button>
+          </div>
         </div>
-        <button class="small-btn" type="submit">Sign in securely &rarr;</button>
+        <button class="small-btn" type="submit" id="loginSubmitBtn">Sign in securely &rarr;</button>
         <div id="loginMsg" class="admin-notice" hidden></div>
       </form>
       <p style="margin:18px 0 0;font-size:12px"><a href="/" style="color:#6D3B5E;font-weight:700;text-decoration:none">&larr; Back to live website</a></p>
@@ -445,6 +448,6 @@
     </div>
   </div>
 
-  <script src="/admin.js?v=20260418" defer></script>
+  <script src="/admin.js?v=20260419" defer></script>
 </body>
 </html>

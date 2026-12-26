@@ -473,6 +473,9 @@ test('TEST 5: 3-step wizard DOM, Asian Paints luxury light palette, cache-bustin
     assert.ok(css.includes('#EEF1EB'), 'CSS must include Asian Paints Moonlit Silk #EEF1EB');
     assert.ok(css.includes('#059669'), 'CSS must include Emerald #059669');
     assert.ok(css.includes('input[type="hidden"]'), 'CSS must explicitly hide hidden inputs');
+    assert.ok(css.includes('.admin-login-shell[hidden]'), 'CSS must hide login panel when [hidden]');
+    assert.ok(css.includes('.booking-form#bookingForm .field[hidden]'), 'CSS must hide conditional fields like returnDateWrap when [hidden]');
+    assert.ok(css.includes('.route-chip .rc-route'), 'CSS must style structured route boxes');
     assert.ok(!css.toLowerCase().includes('#174b3a'), 'Rejected Forest Green #174B3A must not remain in CSS');
     assert.ok(css.includes('@media (max-width: 700px)'), 'CSS must include mobile breakpoint');
 
@@ -523,6 +526,39 @@ test('TEST 6: Zero-key Web Push VAPID + RFC 8291 encryption & 1-key Resend defau
 
     const status1 = await (await fetch(`${baseUrl}/api/admin/push/status`, { headers: { Cookie: cookie } })).json();
     assert.ok(status1.publicKey && status1.publicKey.length > 60, 'VAPID public key must be generated');
+
+    // CRITICAL SECURITY CHECK: /api/public-data must NEVER expose vapid_jwk or vapid_jwk_v2!
+    const pubData = await (await fetch(`${baseUrl}/api/public-data`)).json();
+    const pubJson = JSON.stringify(pubData);
+    assert.ok(!pubJson.includes('vapid_jwk'), '/api/public-data must NEVER leak VAPID private keys');
+    assert.ok(!pubData.settings?.vapid_jwk && !pubData.settings?.vapid_jwk_v2);
+
+    // Case-insensitive & legacy 'admin' username login works seamlessly
+    const adminAliasLogin = await fetch(`${baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'Admin', password: 'Strong3StepPassword!42' })
+    });
+    assert.equal(adminAliasLogin.status, 200, 'Legacy/case-insensitive Admin username must log in');
+
+    // /api/admin/payments returns inactive payment methods too
+    env.ctx.db.prepare("INSERT INTO payments (name, details, active) VALUES ('Hidden Pay', 'Internal test', 0)").run();
+    const payRes = await (await fetch(`${baseUrl}/api/admin/payments`, { headers: { Cookie: cookie } })).json();
+    assert.ok(payRes.payments.some(p => p.name === 'Hidden Pay' && p.active === 0), 'Admin payments API must return hidden options');
+
+    // Resend Sending-access restricted key is accepted by testEmailConnection()
+    const origFetch = global.fetch;
+    global.fetch = async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ message: 'This API key is restricted to only send emails' })
+    });
+    try {
+      const conn = await emailReal.testEmailConnection();
+      assert.equal(conn.ok, true, 'Sending-access Resend key must report ok: true');
+    } finally {
+      global.fetch = origFetch;
+    }
 
     const subRes = await fetch(`${baseUrl}/api/admin/push/subscribe`, {
       method: 'POST',

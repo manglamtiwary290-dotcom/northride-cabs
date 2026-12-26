@@ -131,23 +131,44 @@ async function check() {
 }
 
 function showApp(on) {
-  $('#loginPanel').hidden = on;
-  $('#dashboard').hidden = !on;
+  const loginPanel = $('#loginPanel');
+  const dashboard = $('#dashboard');
+  if (loginPanel) {
+    loginPanel.hidden = on;
+    loginPanel.style.display = on ? 'none' : 'flex';
+  }
+  if (dashboard) {
+    dashboard.hidden = !on;
+    dashboard.style.display = on ? '' : 'none';
+  }
   if (on) refreshAll();
 }
 
+$('#toggleLoginPwBtn')?.addEventListener('click', () => {
+  const pw = $('#password');
+  const btn = $('#toggleLoginPwBtn');
+  if (!pw || !btn) return;
+  const showing = pw.type === 'text';
+  pw.type = showing ? 'password' : 'text';
+  btn.textContent = showing ? 'Show' : 'Hide';
+});
+
 $('#loginForm')?.addEventListener('submit', async e => {
   e.preventDefault();
+  const btn = $('#loginSubmitBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Signing in…'; }
   try {
     const d = await api('/api/admin/login', {
       method: 'POST',
-      body: JSON.stringify({ username: $('#username').value, password: $('#password').value })
+      body: JSON.stringify({ username: ($('#username')?.value || '').trim(), password: $('#password')?.value || '' })
     });
     csrfToken = d.csrfToken || '';
     $('#loginMsg').hidden = true;
     showApp(true);
   } catch (err) {
     loginNotice(err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Sign in securely →'; }
   }
 });
 
@@ -197,6 +218,7 @@ function switchTab(tabName) {
   if (tabName === 'settings') {
     loadNotificationSettings();
     loadNotificationRecipients();
+    loadSiteSettings();
   }
 }
 
@@ -1296,18 +1318,24 @@ $('#carForm')?.addEventListener('submit', async e => {
 
 async function loadPayments() {
   try {
-    const d = await api('/api/public-data');
-    $('#paymentList').innerHTML = d.payments.map(p => `
+    const d = await api('/api/admin/payments');
+    const list = d.payments || [];
+    $('#paymentList').innerHTML = list.map(p => `
       <div class="item-row">
-        <div class="item-copy"><b>${esc(p.name)}</b><small>${esc(p.details || 'No instructions')}</small></div>
+        <div class="item-copy"><b>${esc(p.name)} ${p.active ? '' : '<small style="color:#991B1B">(Hidden)</small>'}</b><small>${esc(p.details || 'No instructions')}</small></div>
         <button class="small-btn secondary" data-edit-payment="${p.id}">Edit</button>
         <button class="small-btn danger" data-delete-payment="${p.id}">Delete</button>
-      </div>`).join('');
+      </div>`).join('') || '<p style="color:#524B4F">No payment options yet.</p>';
     $$('[data-edit-payment]').forEach(b => {
       b.onclick = () => {
-        const p = d.payments.find(x => x.id === Number(b.dataset.editPayment));
+        const p = list.find(x => x.id === Number(b.dataset.editPayment));
+        if (!p) return;
         const f = $('#paymentForm');
-        f.elements.id.value = p.id; f.elements.name.value = p.name; f.elements.details.value = p.details;
+        f.elements.id.value = p.id;
+        f.elements.name.value = p.name;
+        f.elements.details.value = p.details;
+        f.elements.active.checked = Boolean(p.active);
+        f.scrollIntoView({ behavior: 'smooth' });
       };
     });
     $$('[data-delete-payment]').forEach(b => {
@@ -1316,6 +1344,16 @@ async function loadPayments() {
       };
     });
   } catch (e) { notice(e.message, true); }
+}
+
+async function loadSiteSettings() {
+  try {
+    const d = await api('/api/public-data');
+    const f = $('#settingsForm');
+    if (f && f.elements.announcement) {
+      f.elements.announcement.value = d.settings?.announcement || '';
+    }
+  } catch {}
 }
 
 $('#paymentForm')?.addEventListener('submit', async e => {
@@ -1336,7 +1374,7 @@ $('#passwordForm')?.addEventListener('submit', async e => {
 });
 
 async function refreshAll() {
-  await Promise.all([loadBookings(), loadMetrics(), loadNotifications(), loadUsers(), loadReviews(), loadCars(), loadPayments(), loadFarePrices(), loadNotificationSettings(), loadNotificationRecipients(), refreshPushStatus()]);
+  await Promise.all([loadBookings(), loadMetrics(), loadNotifications(), loadUsers(), loadReviews(), loadCars(), loadPayments(), loadFarePrices(), loadNotificationSettings(), loadNotificationRecipients(), loadSiteSettings(), refreshPushStatus()]);
 }
 
 setInterval(() => { if (!$('#dashboard').hidden) loadBookings(); }, 6000);

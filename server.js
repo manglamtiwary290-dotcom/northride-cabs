@@ -275,13 +275,18 @@ function createApp(options = {}) {
     };
   }
 
-  // Seed/sync admin account strictly from env var (never hardcoded password)
+  // Seed/sync admin accounts strictly from env var (never hardcoded password)
+  // Supports configured ADMIN_USERNAME as well as legacy 'owner' and 'admin' usernames
   if (adminPass) {
-    const existing = db.prepare('SELECT id, password_hash FROM admins WHERE username = ?').get(adminUser);
-    if (!existing) {
-      db.prepare('INSERT INTO admins(username, password_hash) VALUES(?, ?)').run(adminUser, bcrypt.hashSync(adminPass, 12));
-    } else if (!bcrypt.compareSync(adminPass, existing.password_hash)) {
-      db.prepare('UPDATE admins SET password_hash = ? WHERE username = ?').run(bcrypt.hashSync(adminPass, 12), adminUser);
+    const adminUsernames = Array.from(new Set([adminUser, 'owner', 'admin'].map(u => String(u || '').trim().toLowerCase()).filter(Boolean)));
+    const hashed = bcrypt.hashSync(adminPass, 12);
+    for (const u of adminUsernames) {
+      const existing = db.prepare('SELECT id, password_hash FROM admins WHERE LOWER(username) = LOWER(?)').get(u);
+      if (!existing) {
+        db.prepare('INSERT INTO admins(username, password_hash) VALUES(?, ?)').run(u, hashed);
+      } else if (!bcrypt.compareSync(adminPass, existing.password_hash)) {
+        db.prepare('UPDATE admins SET password_hash = ? WHERE id = ?').run(hashed, existing.id);
+      }
     }
   } else {
     const adminCount = db.prepare('SELECT COUNT(*) c FROM admins').get().c;
@@ -289,6 +294,11 @@ function createApp(options = {}) {
       console.warn('WARNING: No admin account exists and ADMIN_PASSWORD is not set in environment.');
     }
   }
+
+  // Remove any legacy unversioned vapid_jwk row cleanly
+  try {
+    db.prepare("DELETE FROM settings WHERE key = 'vapid_jwk'").run();
+  } catch {}
 
   // Seed default cars/payments/settings on fresh DB only
   if (!db.prepare('SELECT id FROM cars LIMIT 1').get()) {
@@ -543,7 +553,8 @@ function createApp(options = {}) {
       ORDER BY id
     `).all();
 
-    const settingsRows = db.prepare("SELECT key, value FROM settings WHERE key != 'notification_settings'").all();
+    // Strict allowlist for public settings — NEVER leak private keys or internal config
+    const settingsRows = db.prepare("SELECT key, value FROM settings WHERE key IN ('announcement')").all();
     const settings = Object.fromEntries(settingsRows.map(item => [item.key, item.value]));
 
     const reviewSummary = getReviewSummary();
@@ -1089,14 +1100,21 @@ function createApp(options = {}) {
   // ADMIN AUTHENTICATION
   // ====================================================
   app.post('/api/admin/login', (req, res) => {
-    const username = clean(req.body.username, 80);
+    const username = clean(req.body.username, 80).toLowerCase();
     const password = String(req.body.password || '');
 
     if (!username || !password) {
       return res.status(400).json({ error: 'Username and password are required.' });
     }
 
-    const row = db.prepare('SELECT * FROM admins WHERE username = ?').get(username);
+    const totalAdmins = db.prepare('SELECT COUNT(*) AS c FROM admins').get().c;
+    if (totalAdmins === 0) {
+      return res.status(503).json({
+        error: 'Admin password is not configured on the server yet. Set ADMIN_PASSWORD in Render Environment Variables and redeploy.'
+      });
+    }
+
+    const row = db.prepare('SELECT * FROM admins WHERE LOWER(username) = LOWER(?)').get(username);
     const isValidHash = row && row.password_hash && bcrypt.compareSync(password, row.password_hash);
 
     if (!row || !isValidHash) {
@@ -1955,6 +1973,11 @@ function createApp(options = {}) {
     const result = db.prepare('DELETE FROM cars WHERE id = ?').run(id);
     if (result.changes === 0) return res.status(404).json({ error: 'Car not found.' });
     return res.json({ ok: true });
+  });
+
+  app.get('/api/admin/payments', requireAdmin, (req, res) => {
+    const payments = db.prepare('SELECT id, name, details, active FROM payments ORDER BY id').all();
+    return res.json({ payments });
   });
 
   app.post('/api/admin/payments', requireAdmin, requireCsrf, (req, res) => {

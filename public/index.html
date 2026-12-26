@@ -229,7 +229,7 @@
   <link rel="dns-prefetch" href="https://images.unsplash.com">
   <link rel="dns-prefetch" href="https://www.googletagmanager.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20260418">
+  <link rel="stylesheet" href="/styles.css?v=20260419">
 </head>
 
 <body>
@@ -546,12 +546,30 @@
           <div class="quick-routes-wrap">
             <span class="quick-routes-label">Popular Routes (1-Tap Fill)</span>
             <div class="quick-route-chips">
-              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Delhi">Chandigarh → Delhi <span>₹3,199</span></button>
-              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Delhi IGI Airport T3">Chandigarh → Delhi Airport</button>
-              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Noida">Chandigarh → Noida <span>₹3,799</span></button>
-              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Gurugram">Chandigarh → Gurugram <span>₹3,799</span></button>
-              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Amritsar">Chandigarh → Amritsar <span>₹3,199</span></button>
-              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Shimla">Chandigarh → Shimla</button>
+              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Delhi" data-fare-key="chandigarh_delhi">
+                <span class="rc-route">Chandigarh &rarr; Delhi</span>
+                <span class="rc-meta"><strong class="rc-price">₹3,199</strong><small>One Way &nearr;</small></span>
+              </button>
+              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Delhi IGI Airport T3">
+                <span class="rc-route">Chandigarh &rarr; Delhi Airport</span>
+                <span class="rc-meta"><strong class="rc-price">Airport Drop</strong><small>24x7 &nearr;</small></span>
+              </button>
+              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Noida" data-fare-key="chandigarh_noida">
+                <span class="rc-route">Chandigarh &rarr; Noida</span>
+                <span class="rc-meta"><strong class="rc-price">₹3,799</strong><small>One Way &nearr;</small></span>
+              </button>
+              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Gurugram" data-fare-key="chandigarh_gurugram">
+                <span class="rc-route">Chandigarh &rarr; Gurugram</span>
+                <span class="rc-meta"><strong class="rc-price">₹3,799</strong><small>One Way &nearr;</small></span>
+              </button>
+              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Amritsar" data-fare-key="chandigarh_amritsar">
+                <span class="rc-route">Chandigarh &rarr; Amritsar</span>
+                <span class="rc-meta"><strong class="rc-price">₹3,199</strong><small>One Way &nearr;</small></span>
+              </button>
+              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Shimla">
+                <span class="rc-route">Chandigarh &rarr; Shimla</span>
+                <span class="rc-meta"><strong class="rc-price">Hill Outstation</strong><small>AC Cab &nearr;</small></span>
+              </button>
             </div>
           </div>
 
@@ -1110,7 +1128,7 @@
     </div>
   </footer>
 
-  <script src="/app.js?v=20260418" defer></script>
+  <script src="/app.js?v=20260419" defer></script>
 </body>
 </html>
 
