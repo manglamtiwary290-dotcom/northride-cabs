@@ -26,6 +26,7 @@ const {
 } = require('./lib/fares');
 const defaultEmailProvider = require('./lib/emailProvider');
 const defaultWhatsAppProvider = require('./lib/whatsappProvider');
+const defaultWebPushProvider = require('./lib/webPushProvider');
 const { createNotificationEngine, maskRecipient } = require('./lib/notificationEngine');
 
 const clean = (value, max = 250) =>
@@ -142,6 +143,7 @@ function createApp(options = {}) {
   const reviewsFile = options.reviewsFile || path.join(__dirname, 'reviews-data.json');
   const emailProvider = options.emailProvider || defaultEmailProvider;
   const whatsappProvider = options.whatsappProvider || defaultWhatsAppProvider;
+  const webPushProvider = options.webPushProvider || defaultWebPushProvider;
   const smsProvider = options.smsProvider || createSmsProvider();
   const publicBaseUrl = (options.publicBaseUrl || process.env.PUBLIC_BASE_URL || 'https://northridecab.in').replace(/\/+$/, '');
   const disableRateLimit = Boolean(options.disableRateLimit);
@@ -464,6 +466,14 @@ function createApp(options = {}) {
     next();
   });
 
+  // Serve Service Worker with no-cache headers for instant background push updates
+  app.get('/sw.js', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    return res.sendFile(path.join(publicDir, 'sw.js'));
+  });
+
   app.use(express.static(publicDir, {
     maxAge: isProduction ? '1d' : 0,
     setHeaders: (res, filePath) => {
@@ -608,7 +618,7 @@ function createApp(options = {}) {
     limit: 40,
     standardHeaders: true,
     legacyHeaders: false
-  }), (req, res) => {
+  }), async (req, res) => {
     const name = clean(req.body.name, 80);
     const rating = Number(req.body.rating);
     const route = clean(req.body.route, 120);
@@ -659,7 +669,7 @@ function createApp(options = {}) {
     limit: 12,
     standardHeaders: true,
     legacyHeaders: false
-  }), (req, res) => {
+  }), async (req, res) => {
     const b = {
       name: clean(req.body.name, 100),
       phone: clean(req.body.phone, 25),
@@ -953,6 +963,25 @@ function createApp(options = {}) {
         }
       } catch (notifErr) {
         console.error('Failed to enqueue notification jobs (booking is safely saved):', notifErr.message);
+      }
+
+      // Send zero-key Web Push lockscreen alert to subscribed owner devices (non-blocking)
+      try {
+        const pushPayload = {
+          title: `🚕 NEW BOOKING — ${saved.bookingRecord.reference}`,
+          body: `${saved.bookingRecord.name} (${saved.bookingRecord.phone}) • ${saved.bookingRecord.pickup} → ${saved.bookingRecord.dropoff} • ${fareEstimate.displayFare || 'On request'}`,
+          tag: `booking-${saved.bookingRecord.reference}`,
+          url: '/admin.html'
+        };
+        if (options.sendWebPushSync) {
+          await webPushProvider.sendPushToAll(db, pushPayload);
+        } else if (!options.disableAutoDispatch || options.forceWebPushOnBooking) {
+          Promise.resolve().then(() => webPushProvider.sendPushToAll(db, pushPayload)).catch(err => {
+            console.warn('Web push dispatch warning:', err?.message || err);
+          });
+        }
+      } catch (pushErr) {
+        console.warn('Web push trigger warning:', pushErr?.message || pushErr);
       }
 
       // Return customer-safe response (NEVER expose internal numeric booking.id)
@@ -1278,17 +1307,33 @@ function createApp(options = {}) {
     };
     const queued = notificationEngine.enqueueCustomerStatusNotifications(updated, status, reason, getSupportInfo());
 
+    let autoWhatsAppSent = false;
     if (queued.length > 0 && !options.disableAutoDispatch) {
-      setImmediate(() => {
-        notificationEngine.processPendingJobs().catch(err => console.warn('Customer status dispatch warning:', err.message));
-      });
+      try {
+        await notificationEngine.processPendingJobs(5);
+      } catch (err) {
+        console.warn('Customer status dispatch warning:', err.message);
+      }
+      const waJob = db.prepare(`
+        SELECT status FROM notification_jobs
+        WHERE booking_id = ? AND event_type = 'customer_booking_confirmed' AND channel = 'whatsapp'
+        ORDER BY id DESC LIMIT 1
+      `).get(booking.id);
+      autoWhatsAppSent = Boolean(waJob && ['Accepted By Provider', 'Sent', 'Delivered', 'Read'].includes(waJob.status));
     }
+
+    const customerWhatsAppUrl = status === 'Confirmed'
+      ? buildCustomerWhatsAppConfirmationUrl(updated, getSupportInfo(), reason)
+      : '';
 
     return res.json({
       ok: true,
       status,
       confirmedFare: nextConfirmedFare,
       notificationsQueued: queued.filter(q => q.created).length,
+      autoWhatsAppSent,
+      customerPhone: updated.phone,
+      customerWhatsAppUrl,
       smsConfigured: smsProvider.isConfigured(),
       smsSent: false
     });
@@ -1974,6 +2019,85 @@ function createApp(options = {}) {
     return res.json({ ok: true });
   });
 
+  // ====================================================
+  // ZERO-KEY BACKGROUND WEB PUSH ENDPOINTS (Admin Devices)
+  // ====================================================
+  app.get('/api/admin/push/status', requireAdmin, (req, res) => {
+    const keys = webPushProvider.getOrCreateVapidKeys(db);
+    const rows = db.prepare('SELECT id, endpoint, label, last_status, last_sent_at, created_at FROM push_subscriptions ORDER BY id DESC').all();
+    return res.json({
+      publicKey: keys.publicKey,
+      subscriptionCount: rows.length,
+      subscriptions: rows.map(r => ({
+        id: r.id,
+        endpointMasked: webPushProvider.maskEndpoint(r.endpoint),
+        label: r.label,
+        last_status: r.last_status,
+        last_sent_at: r.last_sent_at,
+        created_at: r.created_at
+      }))
+    });
+  });
+
+  app.post('/api/admin/push/subscribe', requireAdmin, requireCsrf, (req, res) => {
+    const sub = req.body?.subscription || {};
+    const endpoint = clean(sub.endpoint, 1000);
+    const p256dh = clean(sub.keys?.p256dh, 200);
+    const auth = clean(sub.keys?.auth, 100);
+    const label = clean(req.body?.label, 80) || 'Admin Device';
+    const userAgent = clean(req.headers['user-agent'], 200);
+
+    try {
+      const parsed = new URL(endpoint);
+      if (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
+        return res.status(400).json({ error: 'Push endpoint must use HTTPS.' });
+      }
+    } catch {
+      return res.status(400).json({ error: 'Invalid push subscription endpoint.' });
+    }
+    if (!p256dh || !auth) {
+      return res.status(400).json({ error: 'Missing push encryption keys (p256dh/auth).' });
+    }
+
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO push_subscriptions (endpoint, p256dh, auth, label, user_agent, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(endpoint) DO UPDATE SET
+        p256dh = excluded.p256dh,
+        auth = excluded.auth,
+        label = excluded.label,
+        user_agent = excluded.user_agent
+    `).run(endpoint, p256dh, auth, label, userAgent, now);
+
+    const count = db.prepare('SELECT COUNT(*) AS c FROM push_subscriptions').get().c;
+    return res.status(201).json({ ok: true, subscriptionCount: count });
+  });
+
+  app.post('/api/admin/push/unsubscribe', requireAdmin, requireCsrf, (req, res) => {
+    const id = Number(req.body?.id) || 0;
+    const endpoint = clean(req.body?.endpoint, 1000);
+    if (id > 0) {
+      db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(id);
+    } else if (endpoint) {
+      db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+    } else {
+      return res.status(400).json({ error: 'Provide id or endpoint to unsubscribe.' });
+    }
+    const count = db.prepare('SELECT COUNT(*) AS c FROM push_subscriptions').get().c;
+    return res.json({ ok: true, subscriptionCount: count });
+  });
+
+  app.post('/api/admin/push/test', requireAdmin, requireCsrf, async (req, res) => {
+    const result = await webPushProvider.sendPushToAll(db, {
+      title: '🔊 NorthRide Test Alert',
+      body: 'Background booking alerts are active on this device!',
+      tag: `nr-test-${Date.now()}`,
+      url: '/admin.html'
+    });
+    return res.status(result.sent > 0 ? 200 : 400).json({ ok: result.sent > 0, ...result });
+  });
+
   app.get('/api/admin/fare-prices', requireAdmin, (req, res) => {
     return res.json({ prices: readFarePrices() });
   });
@@ -2030,10 +2154,43 @@ if (require.main === module) {
   process.on('SIGINT', shutdown);
 }
 
+function buildCustomerWhatsAppConfirmationUrl(booking, supportInfo = {}, reason = '') {
+  const digits = defaultWhatsAppProvider.toWhatsAppDigits(booking.phone);
+  if (!digits) return '';
+  const fareVal = booking.confirmed_fare != null ? booking.confirmed_fare : booking.estimated_fare;
+  const fareText = fareVal != null && Number.isFinite(Number(fareVal))
+    ? `₹${Number(fareVal).toLocaleString('en-IN')}`
+    : 'To be confirmed by desk';
+  const vehicleText = booking.selected_car_name
+    ? `${booking.selected_car_name} (${booking.car_category})`
+    : (booking.car_category || 'Sedan');
+  const retText = booking.return_date ? ` (Return: ${booking.return_date})` : '';
+  const noteLine = reason && reason !== 'Ride confirmed by admin' ? `\nNote: ${reason}` : '';
+  const supportPhone = supportInfo.primaryPhone || '+91 98723 47745';
+
+  const msg = [
+    `Hello ${booking.name || 'Customer'},`,
+    'Your taxi ride with *NORTHRIDE CABS* has been *CONFIRMED*! ✅',
+    '',
+    `*Booking Reference:* ${booking.reference}`,
+    `*Pickup:* ${booking.pickup}`,
+    `*Drop:* ${booking.dropoff}`,
+    `*Date & Time:* ${booking.pickup_date}${retText} at ${booking.pickup_time}`,
+    `*Vehicle:* ${vehicleText} (${booking.passenger_count || 1} Pax)`,
+    `*Confirmed Fare:* ${fareText}${noteLine}`,
+    '',
+    'Thank you for choosing NorthRide Cabs!',
+    `For assistance, call ${supportPhone}.`
+  ].join('\n');
+
+  return `https://wa.me/${digits}?text=${encodeURIComponent(msg)}`;
+}
+
 module.exports = {
   createApp,
   isValidIndianMobile,
   isValidBookingPhone,
   isValidEmail,
-  canonicalPhone
+  canonicalPhone,
+  buildCustomerWhatsAppConfirmationUrl
 };

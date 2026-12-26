@@ -215,6 +215,11 @@ test('TEST 1 & 2: 3-step booking, multi-recipient owner alerts, CONFIRM RIDE wit
       body: JSON.stringify({ status: 'Confirmed', confirmed_fare: 5900, reason: 'All-inclusive round trip confirmed' })
     });
     assert.equal(confirmRes.status, 200);
+    const confirmBody = await confirmRes.json();
+    assert.ok(confirmBody.customerWhatsAppUrl.includes('https://wa.me/919876544556?text='), 'Confirm response must include pre-filled customer WhatsApp URL');
+    const decodedConfirmMsg = decodeURIComponent(confirmBody.customerWhatsAppUrl.split('text=')[1] || '');
+    assert.ok(decodedConfirmMsg.includes('CONFIRMED'), 'Pre-filled WA message must include CONFIRMED');
+    assert.ok(decodedConfirmMsg.includes('5,900') || decodedConfirmMsg.includes('5900'), 'Pre-filled WA message must include confirmed fare');
 
     const updatedRow = env.ctx.db.prepare('SELECT * FROM bookings WHERE id = ?').get(row.id);
     assert.equal(updatedRow.status, 'Confirmed');
@@ -443,7 +448,7 @@ test('TEST 4: Validation rules, SMS fallback on customer WA failure, and admin f
   }
 });
 
-test('TEST 5: 3-step wizard DOM, premium Forest/Ivory palette, mobile media queries & SEO preservation', async () => {
+test('TEST 5: 3-step wizard DOM, trending Indigo light palette, CSS hidden-input fix & SEO preservation', async () => {
   const env = setupTestServer();
   const server = env.ctx.app.listen(0);
   await new Promise(r => server.once('listening', r));
@@ -451,26 +456,100 @@ test('TEST 5: 3-step wizard DOM, premium Forest/Ivory palette, mobile media quer
 
   try {
     const home = await (await fetch(`${baseUrl}/`)).text();
-    for (const marker of ['wizardStep1', 'wizardStep2', 'wizardStep3', 'wizard-stepper', 'bookingSuccessScreen', 'why-northride', 'application/ld+json', 'rel="canonical"']) {
+    for (const marker of ['wizardStep1', 'wizardStep2', 'wizardStep3', 'wizard-stepper', 'bookingSuccessScreen', 'quick-route-chips', 'why-northride', 'application/ld+json', 'rel="canonical"']) {
       assert.ok(home.includes(marker), `Homepage missing expected marker: ${marker}`);
     }
 
     const admin = await (await fetch(`${baseUrl}/admin.html`)).text();
-    for (const marker of ['admin-shell', 'admin-sidebar', 'confirmRideModal', 'emailRecipientsList', 'waRecipientsList']) {
+    for (const marker of ['admin-shell', 'admin-sidebar', 'confirmRideModal', 'emailRecipientsList', 'waRecipientsList', 'alarmStatusBtn', 'testSoundBtn', 'enablePushAlertsBtn', 'liveAlarmBanner']) {
       assert.ok(admin.includes(marker), `Admin page missing expected marker: ${marker}`);
     }
 
     const css = await (await fetch(`${baseUrl}/styles.css`)).text();
-    assert.ok(css.includes('#174B3A'), 'CSS must include Deep Forest Green #174B3A');
-    assert.ok(css.includes('#F7F6F2'), 'CSS must include Warm Ivory #F7F6F2');
-    assert.ok(css.includes('#C5A46D'), 'CSS must include Champagne Gold #C5A46D');
-    assert.ok(css.includes('#E8EEE8'), 'CSS must include Soft Sage #E8EEE8');
+    assert.ok(css.includes('#4F46E5'), 'CSS must include Royal Indigo #4F46E5');
+    assert.ok(css.includes('#FAFBFF'), 'CSS must include Pearl Alabaster #FAFBFF');
+    assert.ok(css.includes('#EEF2FF'), 'CSS must include Indigo Mist #EEF2FF');
+    assert.ok(css.includes('#059669'), 'CSS must include Emerald #059669');
+    assert.ok(css.includes('input[type="hidden"]'), 'CSS must explicitly hide hidden inputs');
+    assert.ok(!css.toLowerCase().includes('#174b3a'), 'Rejected Forest Green #174B3A must not remain in CSS');
     assert.ok(css.includes('@media (max-width: 700px)'), 'CSS must include mobile breakpoint');
-    assert.ok(!css.toLowerCase().includes('#1d4ed8'), 'Legacy Royal Blue must not remain in CSS');
+
+    const swRes = await fetch(`${baseUrl}/sw.js`);
+    assert.equal(swRes.status, 200, '/sw.js must return 200');
+    assert.ok((swRes.headers.get('cache-control') || '').includes('no-cache'), '/sw.js must disable aggressive caching');
 
     for (const route of ['/about', '/contact', '/fare-policy', '/cancellation-policy', '/refund-policy', '/privacy-policy', '/terms', '/robots.txt', '/sitemap.xml']) {
       assert.equal((await fetch(`${baseUrl}${route}`)).status, 200, `${route} must return 200`);
     }
+  } finally {
+    await env.cleanup(server);
+  }
+});
+
+test('TEST 6: Zero-key Web Push VAPID + RFC 8291 encryption & 1-key Resend default sender', async () => {
+  const crypto = require('node:crypto');
+  const webPush = require('../lib/webPushProvider');
+  const pushedRequests = [];
+
+  // Create a valid fake subscriber EC P-256 keypair + 16-byte auth secret
+  const clientEcdh = crypto.createECDH('prime256v1');
+  clientEcdh.generateKeys();
+  const p256dh = clientEcdh.getPublicKey().toString('base64url');
+  const auth = crypto.randomBytes(16).toString('base64url');
+
+  const env = setupTestServer();
+  const server = env.ctx.app.listen(0);
+  await new Promise(r => server.once('listening', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    // Unauth push endpoints blocked
+    assert.equal((await fetch(`${baseUrl}/api/admin/push/status`)).status, 401);
+
+    // 1-key Resend email defaults sender to onboarding@resend.dev when EMAIL_FROM_ADDRESS unset
+    const prevFrom = process.env.EMAIL_FROM_ADDRESS;
+    const prevKey = process.env.RESEND_API_KEY;
+    delete process.env.EMAIL_FROM_ADDRESS;
+    process.env.RESEND_API_KEY = 're_single_key_check_12345';
+    const emailCfg = emailReal.getEmailConfigStatus({ adminEmail: 'owner@example.com' });
+    assert.equal(emailCfg.configured, true, 'Single RESEND_API_KEY must be enough to mark email configured');
+    assert.ok(emailCfg.fromDisplay.includes('onboarding@resend.dev'));
+    if (prevFrom === undefined) delete process.env.EMAIL_FROM_ADDRESS; else process.env.EMAIL_FROM_ADDRESS = prevFrom;
+    if (prevKey === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = prevKey;
+
+    const { cookie, csrfToken } = await loginAdmin(baseUrl);
+
+    const status1 = await (await fetch(`${baseUrl}/api/admin/push/status`, { headers: { Cookie: cookie } })).json();
+    assert.ok(status1.publicKey && status1.publicKey.length > 60, 'VAPID public key must be generated');
+
+    const subRes = await fetch(`${baseUrl}/api/admin/push/subscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie, 'X-CSRF-Token': csrfToken },
+      body: JSON.stringify({
+        label: 'Test Android Phone',
+        subscription: {
+          endpoint: 'https://fcm.googleapis.com/fcm/send/fake-endpoint-123',
+          keys: { p256dh, auth }
+        }
+      })
+    });
+    assert.equal(subRes.status, 201);
+    assert.equal((await subRes.json()).subscriptionCount, 1);
+
+    // Verify RFC 8291 encryption & VAPID sendPushToAll directly with mock fetch
+    const sendRes = await webPush.sendPushToAll(
+      env.ctx.db,
+      { title: 'New Booking NRC-999', body: 'Chandigarh to Delhi' },
+      async (url, init) => {
+        pushedRequests.push({ url, init });
+        return { ok: true, status: 201 };
+      }
+    );
+    assert.equal(sendRes.sent, 1);
+    assert.equal(pushedRequests.length, 1);
+    assert.equal(pushedRequests[0].init.headers['Content-Encoding'], 'aes128gcm');
+    assert.ok(pushedRequests[0].init.headers['Authorization'].startsWith('vapid t='));
+    assert.ok(Buffer.isBuffer(pushedRequests[0].init.body) && pushedRequests[0].init.body.length > 86);
   } finally {
     await env.cleanup(server);
   }

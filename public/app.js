@@ -79,7 +79,24 @@ function refreshMinDate() {
     returnDateInput.min = (dateInput?.value && dateInput.value >= minDay) ? dateInput.value : minDay;
   }
 }
+function defaultPickupTime() {
+  const target = new Date(Date.now() + 90 * 60 * 1000);
+  const mins = Math.ceil(target.getMinutes() / 15) * 15;
+  target.setMinutes(mins, 0, 0);
+  const hh = String(target.getHours()).padStart(2, '0');
+  const mm = String(target.getMinutes()).padStart(2, '0');
+  const minDay = todayIso();
+  const targetDay = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`;
+  if (dateInput && targetDay > minDay && dateInput.value === minDay) {
+    dateInput.value = targetDay;
+  }
+  return `${hh}:${mm}`;
+}
 refreshMinDate();
+const timeInput = $('#pickupTime');
+if (timeInput && !timeInput.value) {
+  timeInput.value = defaultPickupTime();
+}
 
 dateInput?.addEventListener('change', () => {
   if (returnDateInput) {
@@ -127,9 +144,13 @@ function goToStep(stepNum) {
 
   $$('.wizard-step').forEach(btn => {
     const n = Number(btn.dataset.stepNav);
+    const isDone = n < stepNum;
     btn.classList.toggle('active', n === stepNum);
-    btn.classList.toggle('done', n < stepNum);
+    btn.classList.toggle('done', isDone);
+    btn.classList.toggle('completed', isDone);
     btn.disabled = n > maxReachedStep;
+    const numEl = btn.querySelector('.step-num');
+    if (numEl) numEl.textContent = isDone ? '✓' : String(n);
   });
 
   if (stepNum === 2) {
@@ -179,6 +200,20 @@ function setTripType(type) {
 
 $$('.trip-pill').forEach(pill => {
   pill.addEventListener('click', () => setTripType(pill.dataset.tripType));
+});
+
+// 1-Tap Popular Route Chips
+$$('.route-chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    const p = chip.dataset.quickPickup || 'Chandigarh';
+    const d = chip.dataset.quickDropoff || '';
+    if ($('#pickup')) $('#pickup').value = p;
+    if ($('#dropoff')) $('#dropoff').value = d;
+    $$('.route-chip').forEach(c => c.classList.toggle('active', c === chip));
+    setFieldErr('errPickup', '');
+    setFieldErr('errDropoff', '');
+    scheduleFareEstimate();
+  });
 });
 
 // Swap Pickup & Drop
@@ -398,6 +433,16 @@ async function refreshFareEstimate() {
     if (currentStep === 2) renderWizardFleet();
     else updateBreakdownUI();
     if (currentStep === 3) populateTripSummary();
+
+    const s1Prev = $('#step1FarePreview');
+    if (s1Prev) {
+      if (lastEstimateData && !lastEstimateData.isOnRequest && lastEstimateData.displayFare) {
+        s1Prev.hidden = false;
+        s1Prev.textContent = `Est. ${carCategory} Fare: ${lastEstimateData.displayFare} • Pick exact vehicle in Step 2`;
+      } else {
+        s1Prev.hidden = true;
+      }
+    }
   } catch {
     updateBreakdownUI();
   }
@@ -719,6 +764,7 @@ $('#bookingForm')?.addEventListener('submit', async e => {
       document.querySelector('.wizard-stepper').hidden = true;
       successScreen.hidden = false;
       successScreen.innerHTML = `
+        <div class="success-check-circle" aria-hidden="true">✓</div><br>
         <span class="success-badge">PENDING ADMIN CONFIRMATION</span>
         <h3>${d.isDuplicate ? 'BOOKING REQUEST ALREADY RECEIVED!' : 'BOOKING REQUEST RECEIVED!'}</h3>
         <p class="success-lead">Your booking reference is <b class="ref-code">${esc(d.reference)}</b>.<br>
@@ -748,7 +794,24 @@ $('#bookingForm')?.addEventListener('submit', async e => {
         document.querySelector('.wizard-stepper').hidden = false;
         formEl.reset();
         $('#pickup').value = 'Chandigarh';
-        refreshMinDate();
+        function defaultPickupTime() {
+  const target = new Date(Date.now() + 90 * 60 * 1000);
+  const mins = Math.ceil(target.getMinutes() / 15) * 15;
+  target.setMinutes(mins, 0, 0);
+  const hh = String(target.getHours()).padStart(2, '0');
+  const mm = String(target.getMinutes()).padStart(2, '0');
+  const minDay = todayIso();
+  const targetDay = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`;
+  if (dateInput && targetDay > minDay && dateInput.value === minDay) {
+    dateInput.value = targetDay;
+  }
+  return `${hh}:${mm}`;
+}
+refreshMinDate();
+const timeInput = $('#pickupTime');
+if (timeInput && !timeInput.value) {
+  timeInput.value = defaultPickupTime();
+}
         setTripType('One Way');
         maxReachedStep = 1;
         goToStep(1);

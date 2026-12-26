@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#174B3A">
+  <meta name="theme-color" content="#4F46E5">
   <title>Admin Operations &amp; Booking Management | NorthRide Cabs MT</title>
   <meta name="robots" content="noindex, nofollow">
   <meta name="description" content="Secure internal administration desk for NorthRide Cabs MT.">
@@ -36,7 +36,7 @@
         <button class="small-btn" type="submit">Sign in securely &rarr;</button>
         <div id="loginMsg" class="admin-notice" hidden></div>
       </form>
-      <p style="margin:18px 0 0;font-size:12px"><a href="/" style="color:#174B3A;font-weight:700;text-decoration:none">&larr; Back to live website</a></p>
+      <p style="margin:18px 0 0;font-size:12px"><a href="/" style="color:#4F46E5;font-weight:700;text-decoration:none">&larr; Back to live website</a></p>
     </div>
   </section>
 
@@ -64,7 +64,7 @@
 
       <div class="sidebar-foot">
         <label class="alert-toggle sidebar-sound">
-          <input type="checkbox" id="soundToggle"> Sound alert on new ride
+          <input type="checkbox" id="soundToggle" checked> Loud siren on new ride
         </label>
         <a href="/" target="_blank" rel="noopener" class="sidebar-site-link">View Website &nearr;</a>
         <button id="logoutBtn" class="small-btn secondary" style="width:100%">Sign out</button>
@@ -75,17 +75,39 @@
       <header class="workspace-topbar">
         <div>
           <h1 id="workspaceTitle">Bookings Management <span id="newBookingBadge" class="new-badge" hidden>NEW</span></h1>
-          <p>Auto-refreshes every 15s &bull; Owner alerts deliver via Email &amp; WhatsApp even when closed.</p>
+          <p>Auto-refreshes every 6s &bull; Loud siren + background phone push alerts even when closed.</p>
         </div>
         <div class="workspace-actions">
+          <button class="small-btn alarm-status-pill" id="alarmStatusBtn" type="button">🔔 Tap to Arm Loud Siren</button>
+          <button class="small-btn secondary" id="testSoundBtn" type="button">🔊 Test Loud Siren</button>
           <button class="small-btn secondary" id="refreshBookingsTopBtn" type="button">&#x21bb; Refresh</button>
         </div>
       </header>
+
+      <div id="liveAlarmBanner" class="live-alarm-banner" hidden role="alert">
+        <div>
+          <strong id="alarmBannerTitle">🚨 NEW BOOKING RECEIVED!</strong>
+          <span id="alarmBannerText">Open booking details to confirm the ride immediately.</span>
+        </div>
+        <div class="alarm-banner-actions">
+          <button type="button" class="small-btn btn-stop-alarm" id="stopAlarmBtn">🔕 Stop Siren &amp; View</button>
+        </div>
+      </div>
 
       <div id="adminMsg" class="admin-notice" hidden style="margin-bottom:16px"></div>
 
       <!-- TAB: BOOKINGS -->
       <section class="admin-panel admin-section active" id="tab-bookings">
+        <div class="push-alert-card" id="pushAlertSetupCard">
+          <div>
+            <h3>📲 Get Booking Alerts Even When Website Is Closed</h3>
+            <p>Turn on free background notifications for this phone or laptop — zero API keys required. <span id="pushDeviceCount">Checking devices…</span></p>
+          </div>
+          <div class="push-alert-actions">
+            <button type="button" class="small-btn" id="enablePushAlertsBtn">Enable Background Phone/Laptop Alerts</button>
+            <button type="button" class="small-btn secondary" id="testPushAlertsBtn">Send Test Push</button>
+          </div>
+        </div>
         <div class="admin-kpi-grid" id="bookingKpis">
           <div class="kpi-card"><span>Total Bookings</span><strong id="kpiTotal">0</strong></div>
           <div class="kpi-card kpi-today"><span>New Today</span><strong id="kpiNewToday">0</strong></div>
@@ -286,6 +308,17 @@
         <h2>Notification Management</h2>
         <p>Add, edit, enable/disable, test, or remove your own Email &amp; WhatsApp alert recipients without editing source code. Provider API keys remain strictly inside server environment variables.</p>
 
+        <div class="push-alert-card" style="margin-top:16px">
+          <div>
+            <h3>Background Phone / Laptop Push Alerts (Zero API Keys)</h3>
+            <p>Receive lockscreen booking notifications on this device even when the admin website is closed. <span id="settingsPushStatus" class="push-badge-ok" hidden>Active</span></p>
+          </div>
+          <div class="push-alert-actions">
+            <button type="button" class="small-btn" id="settingsEnablePushBtn">Enable on This Device</button>
+            <button type="button" class="small-btn secondary" id="settingsTestPushBtn">Send Test Push</button>
+          </div>
+        </div>
+
         <div class="provider-status-grid" id="providerStatusGrid">
           <div class="provider-card">Loading provider status…</div>
         </div>
@@ -325,7 +358,7 @@
             <button class="small-btn" type="submit">Save Number</button>
           </form>
           <div id="waRecipientsList" class="admin-table-wrap">Loading…</div>
-          <small style="color:#525852;display:block;margin-top:6px">Note: Recipients still require approved Meta Utility templates (<code>northride_new_booking_v1</code>) and valid Cloud API credentials.</small>
+          <small style="color:#475569;display:block;margin-top:6px">Note: Recipients still require approved Meta Utility templates (<code>northride_new_booking_v1</code>) and valid Cloud API credentials.</small>
         </div>
 
         <!-- 8 GRANULAR NOTIFICATION PREFERENCES -->
@@ -346,7 +379,7 @@
           </form>
         </div>
 
-        <hr style="border:0;border-top:1px solid #E5E5DF;margin:28px 0">
+        <hr style="border:0;border-top:1px solid #E2E8F0;margin:28px 0">
 
         <h2>Website Announcement</h2>
         <form id="settingsForm" class="admin-form">
@@ -354,7 +387,7 @@
           <div class="wide"><button class="small-btn" type="submit">Save Message</button></div>
         </form>
 
-        <hr style="border:0;border-top:1px solid #E5E5DF;margin:28px 0">
+        <hr style="border:0;border-top:1px solid #E2E8F0;margin:28px 0">
 
         <h2>Change Admin Password</h2>
         <form id="passwordForm" class="admin-form">
@@ -390,7 +423,7 @@
         </div>
         <button type="button" id="closeConfirmModal" class="small-btn secondary">&times;</button>
       </div>
-      <p id="confirmModalSummary" style="font-size:13.5px;color:#3E453E;line-height:1.55;margin-top:0"></p>
+      <p id="confirmModalSummary" style="font-size:13.5px;color:#334155;line-height:1.55;margin-top:0"></p>
       <div class="admin-form" style="grid-template-columns:1fr">
         <div class="field">
           <label for="confirmFareInput">CONFIRMED FARE (&#8377; OPTIONAL)</label>
@@ -400,6 +433,10 @@
           <label for="confirmNoteInput">NOTE FOR CUSTOMER (OPTIONAL)</label>
           <input id="confirmNoteInput" type="text" maxlength="250" placeholder="e.g. Driver details will be shared 1 hr before pickup">
         </div>
+        <label class="alert-toggle" style="margin-top:8px">
+          <input type="checkbox" id="openWaOnConfirmToggle" checked>
+          <span>Send/open instant WhatsApp confirmation to customer's booking number if auto-API is not configured</span>
+        </label>
       </div>
       <div class="admin-actions" style="margin-top:16px;justify-content:flex-end">
         <button type="button" id="cancelConfirmModalBtn" class="small-btn secondary">Cancel</button>

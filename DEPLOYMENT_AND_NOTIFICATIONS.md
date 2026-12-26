@@ -22,11 +22,17 @@ Go to **Render Dashboard → Your Service → Environment → Add Environment Va
 - `SUPPORT_PHONE_SECONDARY=+91 99887 58566`
 - `SUPPORT_WHATSAPP_NUMBER=<your-owner-whatsapp-e164>`
 
-### Email Notifications (Resend API)
+### 0. FREE Instant Background Phone/Laptop Alerts (Zero API Keys Required!)
+1. Open `https://northridecab.in/admin.html` on your phone (Chrome/Safari) or laptop and sign in.
+2. Tap **Enable Background Phone/Laptop Alerts** → allow Notifications.
+3. Tap **Send Test Push** to confirm lockscreen notifications work immediately — even when the website is closed!
+*(VAPID keys are auto-generated and saved in your database automatically.)*
+
+### Email Notifications (Resend API — 1-Key Setup!)
 - `EMAIL_PROVIDER=resend`
 - `ADMIN_NOTIFICATION_EMAIL=<your-owner-email>` *(initial primary recipient seed — more can be added inside Admin Panel → Settings)*
 - `RESEND_API_KEY=<from https://resend.com/api-keys>`
-- `EMAIL_FROM_ADDRESS=bookings@northridecab.in` *(must belong to a verified domain in Resend)*
+- `EMAIL_FROM_ADDRESS=bookings@northridecab.in` *(Optional! If left blank, automatically uses `onboarding@resend.dev` for instant owner email alerts with zero DNS setup.)*
 - `EMAIL_FROM_NAME=NorthRide Cabs`
 - `RESEND_WEBHOOK_SECRET=<whsec_... from Resend Webhooks>`
 

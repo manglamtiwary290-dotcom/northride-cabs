@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#174B3A">
+  <meta name="theme-color" content="#4F46E5">
 
   <!-- SITE BRAND FAVICONS (Displays site logo in Google Search results) -->
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -541,6 +541,18 @@
             <button type="button" class="trip-pill" data-trip-type="Outstation">Outstation</button>
           </div>
 
+          <div class="quick-routes-wrap">
+            <span class="quick-routes-label">Popular Routes (1-Tap Fill)</span>
+            <div class="quick-route-chips">
+              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Delhi">Chandigarh → Delhi <span>₹3,199</span></button>
+              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Delhi IGI Airport T3">Chandigarh → Delhi Airport</button>
+              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Noida">Chandigarh → Noida <span>₹3,799</span></button>
+              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Gurugram">Chandigarh → Gurugram <span>₹3,799</span></button>
+              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Amritsar">Chandigarh → Amritsar <span>₹3,199</span></button>
+              <button type="button" class="route-chip" data-quick-pickup="Chandigarh" data-quick-dropoff="Shimla">Chandigarh → Shimla</button>
+            </div>
+          </div>
+
           <div class="route-swap-grid">
             <div class="field">
               <label for="pickup">PICKUP LOCATION</label>
@@ -576,6 +588,8 @@
               <small class="field-error" id="errPickupTime"></small>
             </div>
           </div>
+
+          <div id="step1FarePreview" class="step1-fare-preview" hidden></div>
 
           <div class="wizard-nav">
             <span class="wizard-hint">Step 1 of 3 &bull; Takes under 60 seconds</span>

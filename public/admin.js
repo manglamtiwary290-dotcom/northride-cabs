@@ -19,7 +19,12 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[c]));
 
-let seen = new Set(), sound = false, ctx = null;
+let sound = true;
+try { sound = localStorage.getItem('nr_admin_sound') !== '0'; } catch {}
+let ctx = null;
+let alarmRepeatTimer = null;
+let alarmCyclesRemaining = 0;
+let audioUnlocked = false;
 let allBookings = [];
 let filteredBookings = [];
 let bookingPage = 1;
@@ -28,13 +33,22 @@ let allUsers = [];
 let allReviews = [];
 let pendingConfirmBooking = null;
 
-function notice(msg, error = false) {
+function notice(msg, error = false, htmlLink = null) {
   const el = $('#adminMsg');
   if (!el) return;
   el.hidden = false;
   el.textContent = msg;
+  if (htmlLink && htmlLink.href) {
+    const a = document.createElement('a');
+    a.href = htmlLink.href;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.className = 'wa-confirm-action-link';
+    a.textContent = htmlLink.label || 'Open WhatsApp';
+    el.appendChild(a);
+  }
   el.className = 'admin-notice' + (error ? ' error' : '');
-  setTimeout(() => { if (el) el.hidden = true; }, 7000);
+  setTimeout(() => { if (el && !htmlLink) el.hidden = true; }, htmlLink ? 25000 : 7000);
 }
 
 function loginNotice(msg) {
@@ -192,27 +206,288 @@ $('#refreshBookingsTopBtn')?.addEventListener('click', () => {
   loadMetrics();
 });
 
-function playAlert() {
+function updateAlarmStatusUi() {
+  const btn = $('#alarmStatusBtn');
+  if (!btn) return;
+  if (!sound) {
+    btn.className = 'small-btn alarm-status-pill muted';
+    btn.textContent = '🔇 Siren Muted';
+  } else if (audioUnlocked && ctx && ctx.state === 'running') {
+    btn.className = 'small-btn alarm-status-pill armed';
+    btn.textContent = '🔊 Loud Siren Armed (MAX)';
+  } else {
+    btn.className = 'small-btn alarm-status-pill';
+    btn.textContent = '🔔 Tap to Arm Loud Siren';
+  }
+}
+
+function unlockAudio() {
+  try {
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    if (!ctx) ctx = new C();
+    if (ctx.state === 'suspended') {
+      ctx.resume().then(() => {
+        audioUnlocked = ctx.state === 'running';
+        updateAlarmStatusUi();
+      }).catch(() => {});
+    }
+    const buf = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.start(0);
+    audioUnlocked = true;
+    updateAlarmStatusUi();
+  } catch {}
+}
+
+['pointerdown', 'touchstart', 'click', 'keydown'].forEach(evt => {
+  document.addEventListener(evt, () => {
+    if (!audioUnlocked || (ctx && ctx.state !== 'running')) unlockAudio();
+  }, { passive: true });
+});
+
+function playLoudBookingSiren(spokenText = '') {
   if (!sound) return;
   try {
     const C = window.AudioContext || window.webkitAudioContext;
     if (!ctx) ctx = new C();
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.connect(g); g.connect(ctx.destination);
-    o.frequency.value = 880; g.gain.value = 0.12;
-    o.start(); o.stop(ctx.currentTime + 0.22);
-    setTimeout(() => {
-      const o2 = ctx.createOscillator();
-      o2.connect(g); o2.frequency.value = 660;
-      o2.start(); o2.stop(ctx.currentTime + 0.25);
-    }, 260);
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.setValueAtTime(-8, ctx.currentTime);
+    comp.knee.setValueAtTime(10, ctx.currentTime);
+    comp.ratio.setValueAtTime(10, ctx.currentTime);
+    comp.attack.setValueAtTime(0.003, ctx.currentTime);
+    comp.release.setValueAtTime(0.15, ctx.currentTime);
+    comp.connect(ctx.destination);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(2600, ctx.currentTime);
+    filter.Q.setValueAtTime(3, ctx.currentTime);
+    filter.connect(comp);
+
+    // 6 loud dual-tone dispatch bell bursts over ~2.6s
+    const freqs = [987.77, 1318.51, 1567.98, 987.77, 1318.51, 1567.98];
+    const now = ctx.currentTime;
+    freqs.forEach((f, idx) => {
+      const start = now + idx * 0.42;
+      const stop = start + 0.36;
+
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc1.type = 'sawtooth';
+      osc1.frequency.setValueAtTime(f, start);
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(f * 1.004, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(1.0, start + 0.02);
+      gain.gain.setValueAtTime(0.95, stop - 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, stop);
+
+      osc1.connect(gain);
+      osc2.connect(gain);
+      gain.connect(filter);
+
+      osc1.start(start);
+      osc2.start(start);
+      osc1.stop(stop + 0.02);
+      osc2.stop(stop + 0.02);
+    });
+  } catch {}
+
+  try {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const msg = new SpeechSynthesisUtterance(spokenText || 'Attention! New taxi booking received on NorthRide Cabs!');
+      msg.volume = 1.0;
+      msg.rate = 0.96;
+      msg.lang = 'en-IN';
+      window.speechSynthesis.speak(msg);
+    }
   } catch {}
 }
 
-$('#soundToggle')?.addEventListener('change', e => {
-  sound = e.target.checked;
-  if (sound) playAlert();
+function stopBookingAlarm() {
+  if (alarmRepeatTimer) {
+    clearInterval(alarmRepeatTimer);
+    alarmRepeatTimer = null;
+  }
+  alarmCyclesRemaining = 0;
+  const banner = $('#liveAlarmBanner');
+  if (banner) banner.hidden = true;
+  try { window.speechSynthesis?.cancel(); } catch {}
+}
+
+function triggerNewBookingAlarm(addedBookings) {
+  const latest = addedBookings[0] || {};
+  const banner = $('#liveAlarmBanner');
+  if (banner) {
+    banner.hidden = false;
+    const titleEl = $('#alarmBannerTitle');
+    const textEl = $('#alarmBannerText');
+    if (titleEl) titleEl.textContent = `🚨 ${addedBookings.length} NEW BOOKING${addedBookings.length > 1 ? 'S' : ''} — ${latest.reference || ''}`;
+    if (textEl) textEl.textContent = `${latest.name || 'Customer'} (${latest.phone || ''}) • ${latest.pickup || ''} → ${latest.dropoff || ''}`;
+  }
+  const nb = $('#newBookingBadge');
+  if (nb) nb.hidden = false;
+
+  const spoken = `Attention! New taxi booking received on NorthRide Cabs from ${latest.pickup || 'customer'} to ${latest.dropoff || 'destination'}.`;
+  playLoudBookingSiren(spoken);
+
+  if (alarmRepeatTimer) clearInterval(alarmRepeatTimer);
+  alarmCyclesRemaining = 11;
+  alarmRepeatTimer = setInterval(() => {
+    if (alarmCyclesRemaining <= 0 || !sound) {
+      clearInterval(alarmRepeatTimer);
+      alarmRepeatTimer = null;
+      return;
+    }
+    alarmCyclesRemaining--;
+    playLoudBookingSiren(spoken);
+  }, 5500);
+}
+
+const soundToggleEl = $('#soundToggle');
+if (soundToggleEl) {
+  soundToggleEl.checked = sound;
+  soundToggleEl.addEventListener('change', e => {
+    sound = e.target.checked;
+    try { localStorage.setItem('nr_admin_sound', sound ? '1' : '0'); } catch {}
+    if (sound) {
+      unlockAudio();
+      playLoudBookingSiren('Loud booking siren enabled on NorthRide Cabs.');
+    } else {
+      stopBookingAlarm();
+    }
+    updateAlarmStatusUi();
+  });
+}
+
+$('#alarmStatusBtn')?.addEventListener('click', () => {
+  sound = true;
+  if (soundToggleEl) soundToggleEl.checked = true;
+  try { localStorage.setItem('nr_admin_sound', '1'); } catch {}
+  unlockAudio();
+  playLoudBookingSiren('Loud siren armed at maximum volume.');
 });
+
+$('#testSoundBtn')?.addEventListener('click', () => {
+  sound = true;
+  if (soundToggleEl) soundToggleEl.checked = true;
+  try { localStorage.setItem('nr_admin_sound', '1'); } catch {}
+  unlockAudio();
+  playLoudBookingSiren('Attention! Test booking alarm for NorthRide Cabs.');
+});
+
+$('#stopAlarmBtn')?.addEventListener('click', () => {
+  stopBookingAlarm();
+  switchTab('bookings');
+});
+
+updateAlarmStatusUi();
+
+// One-Tap Zero-Key Background Web Push Alerts
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const out = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) out[i] = rawData.charCodeAt(i);
+  return out;
+}
+
+async function refreshPushStatus() {
+  try {
+    const st = await api('/api/admin/push/status');
+    const count = st.subscriptionCount || 0;
+    const countEl = $('#pushDeviceCount');
+    if (countEl) {
+      countEl.innerHTML = count > 0
+        ? `<span class="push-badge-ok">✓ ${count} device${count === 1 ? '' : 's'} active</span>`
+        : 'No device enabled yet.';
+    }
+    const settingsStatus = $('#settingsPushStatus');
+    if (settingsStatus) {
+      settingsStatus.hidden = count === 0;
+      settingsStatus.textContent = `✓ ${count} active`;
+    }
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+      const existingSub = reg ? await reg.pushManager.getSubscription() : null;
+      const card = $('#pushAlertSetupCard');
+      if (card && existingSub && count > 0) {
+        const btn = $('#enablePushAlertsBtn');
+        if (btn) btn.textContent = '✓ Background Alerts Active';
+      }
+    }
+    return st;
+  } catch {
+    return null;
+  }
+}
+
+async function enableBackgroundPush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    notice('Background push notifications are not supported by this browser. Use Chrome on Android/Desktop or Safari 16.4+ on iPhone.', true);
+    return;
+  }
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      notice('Notification permission was blocked. Please allow Notifications in your browser settings.', true);
+      return;
+    }
+    const st = await api('/api/admin/push/status');
+    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(st.publicKey)
+    });
+    const deviceLabel = /Android/i.test(navigator.userAgent)
+      ? 'Android Phone'
+      : /iPhone|iPad/i.test(navigator.userAgent)
+      ? 'iPhone / iPad'
+      : 'Admin Laptop / PC';
+    await api('/api/admin/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({ subscription: sub.toJSON(), label: deviceLabel })
+    });
+    notice('✓ Background phone/laptop alerts ENABLED! You will get lockscreen alerts even when the website is closed.');
+    await refreshPushStatus();
+  } catch (e) {
+    notice('Could not enable background alerts: ' + e.message, true);
+  }
+}
+
+async function sendTestPush() {
+  try {
+    const r = await api('/api/admin/push/test', { method: 'POST', body: '{}' });
+    notice(`✓ Test push sent to ${r.sent} device(s)!`);
+  } catch (e) {
+    notice('Test push failed: ' + e.message + ' — click Enable Background Alerts first.', true);
+  }
+}
+
+$('#enablePushAlertsBtn')?.addEventListener('click', enableBackgroundPush);
+$('#settingsEnablePushBtn')?.addEventListener('click', enableBackgroundPush);
+$('#testPushAlertsBtn')?.addEventListener('click', sendTestPush);
+$('#settingsTestPushBtn')?.addEventListener('click', sendTestPush);
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    if (event.data?.type === 'NEW_BOOKING_PUSH') {
+      loadBookings();
+      playLoudBookingSiren('New taxi booking received on NorthRide Cabs!');
+    }
+  });
+}
 
 // ----------------------------------------------------
 // METRICS & BOOKINGS MANAGEMENT
@@ -259,7 +534,7 @@ function renderBookingsPage() {
   if ($('#nextPageBtn')) $('#nextPageBtn').disabled = bookingPage >= totalPages;
 
   if (!pageItems.length) {
-    container.innerHTML = '<p style="padding:20px;color:#525852">No matching bookings found.</p>';
+    container.innerHTML = '<p style="padding:20px;color:#475569">No matching bookings found.</p>';
     return;
   }
 
@@ -293,13 +568,13 @@ function renderBookingsPage() {
         return `
         <tr>
           <td>
-            <b style="font-family:monospace;color:#174B3A">${esc(b.reference)}</b><br>
-            <small style="color:#525852">${esc(fmtDateTime(b.created_at))}</small>
+            <b style="font-family:monospace;color:#4F46E5">${esc(b.reference)}</b><br>
+            <small style="color:#475569">${esc(fmtDateTime(b.created_at))}</small>
           </td>
           <td>
             <b>${esc(b.name)}</b><br>
-            <a href="tel:${esc(b.phone)}" style="color:#174B3A;font-weight:700">${esc(b.phone)}</a>
-            ${b.whatsapp_opt_in ? '<br><small style="color:#174B3A;font-weight:600">&#10003; WA Opt-in</small>' : ''}
+            <a href="tel:${esc(b.phone)}" style="color:#4F46E5;font-weight:700">${esc(b.phone)}</a>
+            ${b.whatsapp_opt_in ? '<br><small style="color:#4F46E5;font-weight:600">&#10003; WA Opt-in</small>' : ''}
           </td>
           <td>
             <span class="trip-mini-tag">${esc(b.trip_type)}</span><br>
@@ -308,8 +583,8 @@ function renderBookingsPage() {
           </td>
           <td>
             <b>${esc(vehLabel)}</b> <small>(${esc(b.passenger_count || 1)} pax)</small><br>
-            <small style="color:#242824;font-weight:700">${fareTag}: ${esc(fareLabel)}</small><br>
-            <small style="color:#525852">${esc(b.payment_method)}</small>
+            <small style="color:#0F172A;font-weight:700">${fareTag}: ${esc(fareLabel)}</small><br>
+            <small style="color:#475569">${esc(b.payment_method)}</small>
           </td>
           <td>
             <span class="status ${esc(b.status)}">${esc(b.status)}</span><br>
@@ -350,11 +625,12 @@ function renderBookingsPage() {
 
   container.querySelectorAll('[data-confirm-modal]').forEach(btn => {
     btn.onclick = () => {
+      stopBookingAlarm();
       const b = allBookings.find(x => String(x.id) === String(btn.dataset.confirmModal));
       if (!b) return;
       pendingConfirmBooking = b;
       $('#confirmModalTitle').textContent = `Confirm ${b.reference}`;
-      $('#confirmModalSummary').innerHTML = `Customer: <b>${esc(b.name)}</b> (${esc(b.phone)})<br>Route: <b>${esc(b.pickup)} &rarr; ${esc(b.dropoff)}</b> on ${esc(b.pickup_date)} at ${esc(b.pickup_time)}<br>WhatsApp Confirmation: <b>${b.whatsapp_opt_in ? 'Will send automatically (opted in)' : 'Not opted in (email/call only)'}</b>`;
+      $('#confirmModalSummary').innerHTML = `Customer: <b>${esc(b.name)}</b> (${esc(b.phone)})<br>Route: <b>${esc(b.pickup)} &rarr; ${esc(b.dropoff)}</b> on ${esc(b.pickup_date)} at ${esc(b.pickup_time)}<br>WhatsApp Confirmation: <b>${b.whatsapp_opt_in ? 'Will send automatically if Cloud API configured (or open WhatsApp ready-to-send)' : 'Pre-filled WhatsApp confirmation ready to send'}</b>`;
       $('#confirmFareInput').value = b.confirmed_fare != null ? b.confirmed_fare : (b.estimated_fare != null ? b.estimated_fare : '');
       $('#confirmNoteInput').value = '';
       $('#confirmRideModal').hidden = false;
@@ -393,13 +669,29 @@ $('#executeConfirmRideBtn')?.addEventListener('click', async () => {
   const b = pendingConfirmBooking;
   const fareRaw = $('#confirmFareInput').value.trim();
   const note = $('#confirmNoteInput').value.trim();
+  const shouldOpenWa = Boolean($('#openWaOnConfirmToggle')?.checked);
   $('#confirmRideModal').hidden = true;
   pendingConfirmBooking = null;
+  stopBookingAlarm();
   try {
     const payload = { status: 'Confirmed', reason: note || 'Ride confirmed by admin' };
     if (fareRaw !== '') payload.confirmed_fare = Number(fareRaw);
     const r = await api(`/api/admin/bookings/${b.id}/status`, { method: 'POST', body: JSON.stringify(payload) });
-    notice(`Booking ${b.reference} CONFIRMED. ${r.notificationsQueued || 0} customer notification(s) queued.`);
+
+    if (r.autoWhatsAppSent) {
+      notice(`✅ Booking ${b.reference} CONFIRMED! Official WhatsApp confirmation sent automatically to ${r.customerPhone || b.phone}.`);
+    } else if (r.customerWhatsAppUrl) {
+      if (shouldOpenWa) {
+        try { window.open(r.customerWhatsAppUrl, '_blank', 'noopener'); } catch {}
+      }
+      notice(
+        `✅ Booking ${b.reference} CONFIRMED! Send the ride confirmation to ${r.customerPhone || b.phone}:`,
+        false,
+        { href: r.customerWhatsAppUrl, label: `📲 Send Ride Confirmation on WhatsApp to ${r.customerPhone || b.phone} →` }
+      );
+    } else {
+      notice(`Booking ${b.reference} CONFIRMED. ${r.notificationsQueued || 0} customer notification(s) queued.`);
+    }
     loadBookings();
     loadMetrics();
   } catch (e) {
@@ -427,8 +719,8 @@ async function openBookingDetails(id) {
         <div>
           <h4>Trip &amp; Customer Info</h4>
           <p><b>Customer:</b> ${esc(b.name)} (${esc(b.user_id)})<br>
-             <b>Mobile:</b> <a href="tel:${esc(b.phone)}" style="color:#174B3A">${esc(b.phone)}</a>
-             ${wa ? ` &bull; <a href="https://wa.me/${wa}" target="_blank" rel="noopener" style="color:#174B3A">WhatsApp</a>` : ''}<br>
+             <b>Mobile:</b> <a href="tel:${esc(b.phone)}" style="color:#4F46E5">${esc(b.phone)}</a>
+             ${wa ? ` &bull; <a href="https://wa.me/${wa}" target="_blank" rel="noopener" style="color:#4F46E5">WhatsApp</a>` : ''}<br>
              <b>Email:</b> ${esc(b.customer_email || 'Not provided')}<br>
              <b>Preferred Contact:</b> ${esc(b.preferred_contact || 'WhatsApp')} &bull; WA Opt-in: ${b.whatsapp_opt_in ? 'Yes' : 'No'}<br>
              <b>Route:</b> ${esc(b.pickup)} &rarr; ${esc(b.dropoff)}<br>
@@ -444,7 +736,7 @@ async function openBookingDetails(id) {
              <b>Confirmed Fare:</b> ${b.confirmed_fare != null ? '₹' + Number(b.confirmed_fare).toLocaleString('en-IN') : '—'}<br>
              <b>Distance:</b> ${b.estimated_distance_km ? `~${esc(b.estimated_distance_km)} km` : 'TBD'}</p>
           <h4 style="margin-top:14px">Internal Admin Notes</h4>
-          <textarea id="modalInternalNotes" rows="3" style="width:100%;padding:8px;border:1px solid #E5E5DF;border-radius:8px">${esc(b.internal_notes || '')}</textarea>
+          <textarea id="modalInternalNotes" rows="3" style="width:100%;padding:8px;border:1px solid #E2E8F0;border-radius:8px">${esc(b.internal_notes || '')}</textarea>
           <div class="admin-actions" style="margin-top:8px">
             <button type="button" id="saveInternalNotesBtn" class="small-btn">Save Notes</button>
             <button type="button" id="deleteBookingFromModalBtn" class="small-btn danger">Delete Record</button>
@@ -452,7 +744,7 @@ async function openBookingDetails(id) {
         </div>
       </div>
 
-      <hr style="border:0;border-top:1px solid #E5E5DF;margin:16px 0">
+      <hr style="border:0;border-top:1px solid #E2E8F0;margin:16px 0">
       <h4>Status History</h4>
       <div class="history-list">
         ${(d.statusHistory || []).map(h => `
@@ -461,10 +753,10 @@ async function openBookingDetails(id) {
             <span>by ${esc(h.changed_by)} &bull; ${esc(fmtDateTime(h.created_at))}</span>
             ${h.reason ? `<small>${esc(h.reason)}</small>` : ''}
           </div>
-        `).join('') || '<p style="color:#525852">No history recorded yet.</p>'}
+        `).join('') || '<p style="color:#475569">No history recorded yet.</p>'}
       </div>
 
-      <hr style="border:0;border-top:1px solid #E5E5DF;margin:16px 0">
+      <hr style="border:0;border-top:1px solid #E2E8F0;margin:16px 0">
       <h4>Notification Delivery History</h4>
       <div class="history-list">
         ${(d.notifications || []).map(n => `
@@ -474,7 +766,7 @@ async function openBookingDetails(id) {
             ${n.last_error_message ? `<small style="color:#991B1B">${esc(n.last_error_code || '')}: ${esc(n.last_error_message)}</small>` : ''}
             ${!['Delivered', 'Read'].includes(n.status) ? `<button type="button" class="small-btn secondary" style="padding:3px 8px;font-size:11px;margin-top:4px;width:fit-content" data-modal-retry="${n.id}">Retry</button>` : ''}
           </div>
-        `).join('') || '<p style="color:#525852">No notification jobs for this booking.</p>'}
+        `).join('') || '<p style="color:#475569">No notification jobs for this booking.</p>'}
       </div>
     `;
 
@@ -558,17 +850,23 @@ async function loadBookings() {
   try {
     const bs = await api('/api/admin/bookings');
     allBookings = bs;
-    const current = new Set(bs.map(b => b.id));
-    if (seen.size) {
-      const added = bs.filter(b => !seen.has(b.id));
-      if (added.length) {
-        playAlert();
-        const nb = $('#newBookingBadge');
-        if (nb) nb.hidden = false;
-        notice(`${added.length} new booking${added.length > 1 ? 's' : ''} received.`);
+    const maxId = bs.reduce((m, b) => Math.max(m, Number(b.id) || 0), 0);
+    let savedMaxRaw = null;
+    try { savedMaxRaw = localStorage.getItem('nr_last_seen_booking_id'); } catch {}
+
+    if (savedMaxRaw === null) {
+      try { localStorage.setItem('nr_last_seen_booking_id', String(maxId)); } catch {}
+    } else {
+      const savedMax = Number(savedMaxRaw) || 0;
+      if (maxId > savedMax) {
+        const added = bs.filter(b => Number(b.id) > savedMax);
+        try { localStorage.setItem('nr_last_seen_booking_id', String(maxId)); } catch {}
+        if (added.length) {
+          triggerNewBookingAlarm(added);
+          notice(`🚨 ${added.length} new booking${added.length > 1 ? 's' : ''} received!`);
+        }
       }
     }
-    seen = current;
     filterBookings(false);
     loadMetrics();
   } catch (e) { notice(e.message, true); }
@@ -596,7 +894,7 @@ async function loadNotifications() {
 
     const jobs = d.jobs || [];
     if (!jobs.length) {
-      container.innerHTML = '<p style="padding:20px;color:#525852">No notification jobs found.</p>';
+      container.innerHTML = '<p style="padding:20px;color:#475569">No notification jobs found.</p>';
       return;
     }
 
@@ -605,7 +903,7 @@ async function loadNotifications() {
       <tbody>
         ${jobs.map(j => `
           <tr>
-            <td><b style="font-family:monospace">${esc(j.booking_reference || 'Test')}</b><br><small style="color:#525852">${esc(j.event_type)}</small></td>
+            <td><b style="font-family:monospace">${esc(j.booking_reference || 'Test')}</b><br><small style="color:#475569">${esc(j.event_type)}</small></td>
             <td><span class="channel-badge ${esc(j.channel)}">${esc(j.channel.toUpperCase())}</span></td>
             <td><span style="font-family:monospace;font-size:12px">${esc(j.recipient_masked)}</span></td>
             <td><span class="notif-status-pill ${esc(j.status.toLowerCase().replace(/\s+/g, '-'))}">${esc(j.status)}</span></td>
@@ -613,7 +911,7 @@ async function loadNotifications() {
             <td style="max-width:250px;overflow-wrap:break-word">
               ${j.last_error_message ? `<small style="color:#991B1B"><b>${esc(j.last_error_code || 'ERROR')}:</b> ${esc(j.last_error_message)}</small>` : (j.provider_message_id ? `<small style="font-family:monospace">ID: ${esc(String(j.provider_message_id).slice(0, 20))}</small>` : '—')}
             </td>
-            <td>${['Delivered', 'Read'].includes(j.status) ? '<small style="color:#174B3A;font-weight:700">✓ Done</small>' : `<button class="small-btn secondary" data-retry-notif="${j.id}">Retry</button>`}</td>
+            <td>${['Delivered', 'Read'].includes(j.status) ? '<small style="color:#4F46E5;font-weight:700">✓ Done</small>' : `<button class="small-btn secondary" data-retry-notif="${j.id}">Retry</button>`}</td>
           </tr>
         `).join('')}
       </tbody>
@@ -653,7 +951,7 @@ function renderRecipientTable(containerId, list, channel) {
   const el = document.getElementById(containerId);
   if (!el) return;
   if (!list.length) {
-    el.innerHTML = `<p style="padding:12px;color:#525852;font-size:13px">No ${channel} recipients configured yet. Add one above.</p>`;
+    el.innerHTML = `<p style="padding:12px;color:#475569;font-size:13px">No ${channel} recipients configured yet. Add one above.</p>`;
     return;
   }
 
@@ -875,12 +1173,12 @@ $('#testConnectionBtn')?.addEventListener('click', async () => {
 function renderUsers(list) {
   const container = $('#userTable');
   if ($('#userCountBadge')) $('#userCountBadge').textContent = `${list.length} of ${allUsers.length} customer(s)`;
-  if (!list.length) { container.innerHTML = '<p style="padding:20px;color:#525852">No matching customer profiles.</p>'; return; }
+  if (!list.length) { container.innerHTML = '<p style="padding:20px;color:#475569">No matching customer profiles.</p>'; return; }
   container.innerHTML = `<table><thead><tr><th>CUSTOMER ID</th><th>NAME</th><th>MOBILE</th><th>TOTAL RIDES</th><th>FIRST BOOKED</th><th>ACTION</th></tr></thead><tbody>
     ${list.map(u => `<tr>
-      <td><b style="font-family:monospace;background:#E8EEE8;padding:3px 8px;border-radius:4px">${esc(u.id)}</b></td>
+      <td><b style="font-family:monospace;background:#EEF2FF;padding:3px 8px;border-radius:4px">${esc(u.id)}</b></td>
       <td><b>${esc(u.name)}</b></td>
-      <td><a href="tel:${esc(u.phone)}" style="color:#174B3A;font-weight:700">${esc(u.phone)}</a></td>
+      <td><a href="tel:${esc(u.phone)}" style="color:#4F46E5;font-weight:700">${esc(u.phone)}</a></td>
       <td>${u.rides} ride${u.rides === 1 ? '' : 's'}</td>
       <td><small>${esc(new Date(u.created_at).toLocaleDateString('en-IN'))}</small></td>
       <td><button class="small-btn secondary" data-filter-customer="${esc(u.id)}">View Rides &rarr;</button></td>
@@ -910,11 +1208,11 @@ function renderReviews(list) {
     const avg = active.length ? (active.reduce((s, r) => s + r.rating, 0) / active.length).toFixed(1) : '5.0';
     $('#reviewStatBadge').textContent = `★ ${avg} / 5 (${active.length} active of ${allReviews.length})`;
   }
-  if (!list.length) { container.innerHTML = '<p style="padding:20px;color:#525852">No reviews yet.</p>'; return; }
+  if (!list.length) { container.innerHTML = '<p style="padding:20px;color:#475569">No reviews yet.</p>'; return; }
   container.innerHTML = `<table><thead><tr><th>CUSTOMER</th><th>RATING</th><th>MESSAGE</th><th>DATE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>
     ${list.map(r => `<tr>
       <td><b>${esc(r.name)}</b></td>
-      <td><span style="color:#C5A46D;font-size:15px">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</span></td>
+      <td><span style="color:#F59E0B;font-size:15px">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</span></td>
       <td style="max-width:320px;overflow-wrap:break-word">${esc(r.message)}</td>
       <td><small>${esc(new Date(r.created_at).toLocaleDateString('en-IN'))}</small></td>
       <td><span class="status ${r.approved ? 'Confirmed' : 'Rejected'}">${r.approved ? 'Approved' : 'Hidden'}</span></td>
@@ -1038,8 +1336,11 @@ $('#passwordForm')?.addEventListener('submit', async e => {
 });
 
 async function refreshAll() {
-  await Promise.all([loadBookings(), loadMetrics(), loadNotifications(), loadUsers(), loadReviews(), loadCars(), loadPayments(), loadFarePrices(), loadNotificationSettings(), loadNotificationRecipients()]);
+  await Promise.all([loadBookings(), loadMetrics(), loadNotifications(), loadUsers(), loadReviews(), loadCars(), loadPayments(), loadFarePrices(), loadNotificationSettings(), loadNotificationRecipients(), refreshPushStatus()]);
 }
 
-setInterval(() => { if (!$('#dashboard').hidden) loadBookings(); }, 15000);
+setInterval(() => { if (!$('#dashboard').hidden) loadBookings(); }, 6000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !$('#dashboard').hidden) loadBookings();
+});
 check();
